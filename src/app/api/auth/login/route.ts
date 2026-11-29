@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { verifyPassword } from '@/lib/auth/password';
 import { checkRateLimit, recordFailedAttempt, resetRateLimit } from '@/lib/auth/rate-limit';
 import { createSession, setSessionCookie } from '@/lib/auth/session';
-import { extractClientIp, logAuditEvent, sanitizeLogInput } from '@/lib/audit';
+import { extractClientIp, logAuditEvent, sanitizeLogInput } from '@/lib/security/audit';
 import { loginSchema } from '@/lib/validation/authSchemas';
 
 const UNIFORM_AUTH_ERROR = 'NIP/NPM atau kata sandi salah';
@@ -95,7 +95,25 @@ export async function POST(request: NextRequest) {
   }
 
   // 3. Pencarian Akun Pengguna via Prisma ORM (Parameterized Query - ASVS v5.0.0-1.2.4)
-  let user: any = null;
+  type AuthUserRecord = {
+    id: string;
+    nip_npm: string;
+    email: string;
+    password_hash: string;
+    nama_lengkap: string;
+    gelar: string | null;
+    jabatan?: string | null;
+    prodi: string | null;
+    kelompok_keilmuan: string | null;
+    kelas: string | null;
+    no_hp: string | null;
+    is_active: boolean;
+    verification_status?: string;
+    availability_status?: string;
+    roles: Array<{ role: string }>;
+  };
+
+  let user: AuthUserRecord | null = null;
   try {
     user = await prisma.user.findFirst({
       where: {
@@ -110,11 +128,12 @@ export async function POST(request: NextRequest) {
     });
   } catch {
     // Fallback in-memory mock store
-    user = mockStore.users.find(
-      (u) =>
-        u.nip_npm === inputIdentifier ||
-        u.email.toLowerCase() === inputIdentifier.toLowerCase()
-    );
+    user =
+      mockStore.users.find(
+        (u) =>
+          u.nip_npm === inputIdentifier ||
+          u.email.toLowerCase() === inputIdentifier.toLowerCase()
+      ) ?? null;
   }
 
   // 4. Verifikasi Akun is_active === true dan bcrypt.compare
@@ -148,12 +167,65 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // 4b. Pemeriksaan Status Verifikasi Registrasi Sekretaris PPM (P08)
+  // Dilakukan HANYA setelah kata sandi cocok agar anti-enumerasi tetap terjaga (OWASP ASVS V2.2.2)
+  const verificationStatus = user.verification_status || 'VERIFIED';
+  if (verificationStatus === 'PENDING_VERIFICATION') {
+    await logAuditEvent({
+      actor_id: user.id,
+      active_role: null,
+      ip_address: clientIp,
+      action_type: 'LOGIN_BLOCKED_PENDING_VERIFICATION',
+      target_id: user.id,
+      status_code: 403,
+      details: `Login ditolak: Akun ${user.nip_npm} masih berstatus PENDING_VERIFICATION menunggu persetujuan Sekretaris PPM.`,
+    });
+
+    return NextResponse.json(
+      {
+        error:
+          'Akun Anda sedang menunggu verifikasi Sekretaris PPM. Hubungi Pusat PPM untuk aktivasi.',
+        verification_status: 'PENDING_VERIFICATION',
+      },
+      {
+        status: 403,
+        headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, private' },
+      }
+    );
+  }
+
+  if (verificationStatus === 'REJECTED') {
+    await logAuditEvent({
+      actor_id: user.id,
+      active_role: null,
+      ip_address: clientIp,
+      action_type: 'LOGIN_BLOCKED_REJECTED',
+      target_id: user.id,
+      status_code: 403,
+      details: `Login ditolak: Registrasi akun ${user.nip_npm} berstatus REJECTED.`,
+    });
+
+    return NextResponse.json(
+      {
+        error:
+          'Pendaftaran akun Anda ditolak oleh Sekretaris PPM. Hubungi Pusat PPM untuk informasi lebih lanjut.',
+        verification_status: 'REJECTED',
+      },
+      {
+        status: 403,
+        headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, private' },
+      }
+    );
+  }
+
   // 5. Login Berhasil: Reset Rate Limiting
   resetRateLimit(clientIp, inputIdentifier);
 
-  // Tentukan peran aktif awal dari peran utama yang terdaftar untuk akun ini
-  const userRoles = user.roles.map((r: any) => r.role);
-  const defaultRole = userRoles[0] || 'PENGUSUL';
+  // Tentukan peran aktif awal (prioritaskan PENGUSUL jika multi-peran agar konsisten saat masuk)
+  const userRoles = user.roles.map((r) => r.role);
+  const defaultRole = userRoles.includes('PENGUSUL')
+    ? 'PENGUSUL'
+    : userRoles[0] || 'PENGUSUL';
 
   // 6. Terbitkan Sesi Baru (CSPRNG 256-bit / 32 bytes) untuk mencegah Session Fixation
   const { token, session } = await createSession(user.id, defaultRole);
@@ -182,10 +254,13 @@ export async function POST(request: NextRequest) {
         email: user.email,
         nama_lengkap: user.nama_lengkap,
         gelar: user.gelar,
+        jabatan: user.jabatan ?? null,
         prodi: user.prodi,
         kelompok_keilmuan: user.kelompok_keilmuan,
         kelas: user.kelas,
         no_hp: user.no_hp,
+        verification_status: verificationStatus,
+        availability_status: user.availability_status || 'AKTIF',
         roles: userRoles,
         active_role: defaultRole,
       },

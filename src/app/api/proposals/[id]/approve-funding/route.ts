@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { requireRole } from '@/lib/rbac/requireRole';
 import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
 import { verifyPassword } from '@/lib/auth/password';
 import { generateApprovalQR } from '@/services/documentService';
-import { logAuditEvent } from '@/lib/audit';
+import { logAuditEvent } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
 
 export async function POST(

@@ -16,6 +16,13 @@ export async function GET(request: NextRequest) {
       { error: 'Tidak terautentikasi atau sesi telah kedaluwarsa' },
       { status: 401 }
     );
+    errorRes.cookies.set('session_token', '', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 0,
+    });
     errorRes.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     return errorRes;
   }
@@ -27,11 +34,14 @@ export async function GET(request: NextRequest) {
     email: session.user.email,
     nama_lengkap: session.user.nama_lengkap,
     gelar: session.user.gelar,
+    jabatan: session.user.jabatan ?? null,
     prodi: session.user.prodi,
     kelompok_keilmuan: session.user.kelompok_keilmuan,
     kelas: session.user.kelas,
     no_hp: session.user.no_hp,
     is_active: session.user.is_active,
+    verification_status: session.user.verification_status ?? 'VERIFIED',
+    availability_status: session.user.availability_status ?? 'AKTIF',
     roles: session.user.roles.map((r: any) => r.role || r),
     active_role: session.active_role,
   };

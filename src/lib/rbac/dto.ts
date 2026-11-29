@@ -25,6 +25,12 @@ export const createProposalSchema = z
       .string()
       .trim()
       .min(2, 'Program studi tidak valid'),
+    kelompok_keilmuan: z
+      .string()
+      .trim()
+      .min(2, 'Kelompok keilmuan minimal 2 karakter')
+      .max(150, 'Kelompok keilmuan maksimal 150 karakter')
+      .optional(),
     file_url: z
       .string()
       .trim()
@@ -78,7 +84,7 @@ export const assignReviewersSchema = z
     assignments: z
       .array(
         z.object({
-          reviewer_id: z.string().uuid('ID Reviewer harus berformat UUID'),
+          reviewer_id: z.string().trim().min(2, 'ID Reviewer tidak valid').max(100),
           reviewer_slot: z.number().int().min(1).max(3),
         })
       )
@@ -152,6 +158,40 @@ export const userSelfUpdateSchema = z
 
 export type UserSelfUpdateInput = z.infer<typeof userSelfUpdateSchema>;
 
+/**
+ * Skema persetujuan / rekomendasi lintas peran oleh Kepala Pusat PPM (P05)
+ */
+export const kapusApprovalSchema = z
+  .object({
+    password: z.string().min(1, 'Konfirmasi kata sandi wajib diisi'),
+    decision: z.enum(['APPROVE_MONEV', 'FORWARD_DIREKTUR', 'RETURN_REVISION']),
+    catatan: z.string().trim().max(1500).optional(),
+  })
+  .strict();
+
+export type KapusApprovalInput = z.infer<typeof kapusApprovalSchema>;
+
+/**
+ * Skema manajemen akun & peran oleh Sekretaris PPM / Admin (P08)
+ * Menggunakan .strict() untuk mencegah mass assignment kolom sensitif seperti password_hash.
+ */
+export const adminManageUserSchema = z
+  .object({
+    verification_status: z.enum(['PENDING_VERIFICATION', 'VERIFIED', 'REJECTED']).optional(),
+    availability_status: z.enum(['AKTIF', 'TUGAS_BELAJAR', 'NONAKTIF']).optional(),
+    kelompok_keilmuan: z.string().trim().min(2).max(150).nullable().optional(),
+    jabatan: z.string().trim().min(2).max(150).nullable().optional(),
+    prodi: z.string().trim().min(2).max(120).nullable().optional(),
+    is_active: z.boolean().optional(),
+    roles: z
+      .array(z.nativeEnum(Role))
+      .min(1, 'Pengguna wajib memiliki minimal satu peran')
+      .optional(),
+  })
+  .strict();
+
+export type AdminManageUserInput = z.infer<typeof adminManageUserSchema>;
+
 // ============================================================================
 // 2. DTO Sanitasi Output JSON (Anti-BOPLA & Blind Review Enforcement)
 // ============================================================================
@@ -165,6 +205,7 @@ export interface SanitizedProposalOutput {
   tahap: string;
   status: string;
   prodi: string;
+  kelompok_keilmuan?: string | null;
   file_url: string;
   skor_rata_rata: number | null;
   is_bypass: boolean;
@@ -176,6 +217,7 @@ export interface SanitizedProposalOutput {
     nip_npm?: string;
     email?: string;
     gelar?: string | null;
+    jabatan?: string | null;
   } | null;
   members?: Array<{
     id: string;
@@ -234,6 +276,7 @@ export function sanitizeProposalDto(
         nip_npm: isBlindReviewRequired ? undefined : proposal.ketua.nip_npm,
         email: isBlindReviewRequired ? undefined : proposal.ketua.email,
         gelar: isBlindReviewRequired ? null : proposal.ketua.gelar,
+        jabatan: isBlindReviewRequired ? null : proposal.ketua.jabatan ?? null,
       }
     : null;
 
@@ -322,6 +365,7 @@ export function sanitizeProposalDto(
     tahap: proposal.tahap,
     status: proposal.status,
     prodi: proposal.prodi,
+    kelompok_keilmuan: proposal.kelompok_keilmuan ?? null,
     file_url: effectiveFileUrl,
     skor_rata_rata: proposal.skor_rata_rata,
     is_bypass: proposal.is_bypass,

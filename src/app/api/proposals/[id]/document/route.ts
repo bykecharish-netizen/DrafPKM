@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { requireRole } from '@/lib/rbac/requireRole';
 import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
+import { assertNoConflictOfInterest } from '@/lib/rbac/coiGuard';
 import { generateSignedDocumentToken } from '@/services/documentService';
-import { logAuditEvent } from '@/lib/audit';
+import { logAuditEvent } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
 
 export async function GET(
@@ -22,6 +23,8 @@ export async function GET(
       Role.KA_PPM,
       Role.DIREKTUR,
       Role.ADMIN,
+      Role.STAF_PPM,
+      Role.SEKRETARIS_PPM,
     ],
     `GET_DOCUMENT_${id}`
   );
@@ -45,6 +48,20 @@ export async function GET(
       { error: 'Akses ditolak: Anda tidak memiliki wewenang atas berkas proposal ini' },
       { status: 403 }
     );
+  }
+
+  // 1b. Pemeriksaan Anti-COI Berlapis untuk Akses Baca Pereviu (P07)
+  if (activeRole === Role.REVIEWER) {
+    const coiCheck = await assertNoConflictOfInterest(id, user.id, user.id, clientIp);
+    if (coiCheck.hasConflict) {
+      return NextResponse.json(
+        {
+          error: 'Akses baca dokumen ditolak akibat Konflik Kepentingan.',
+          details: coiCheck.reason,
+        },
+        { status: 403 }
+      );
+    }
   }
 
   // 2. Ambil Proposal

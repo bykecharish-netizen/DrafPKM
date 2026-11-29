@@ -24,15 +24,19 @@ import {
   PKM_SCHEMES,
   PUBLIC_WORKFLOW_STEPS,
   TIMELINE_PHASES,
+} from '@/constants/schemes';
+import {
   getRoleDisplayLabel,
   mapServerRoleToPortalMode,
   sanitizeSearchInput,
-  type PortalRoleMode,
-  type PortalUserDto,
-  type ProposalStatusLabel,
-  type SchemeCode,
-  type WorkspaceProposalRow,
-} from './portalData';
+} from '@/lib/utils/formatters';
+import type {
+  PortalRoleMode,
+  PortalUserDto,
+  ProposalStatusLabel,
+  SchemeCode,
+  WorkspaceProposalRow,
+} from '@/types/portal';
 
 interface MainPortalClientProps {
   initialUser: PortalUserDto | null;

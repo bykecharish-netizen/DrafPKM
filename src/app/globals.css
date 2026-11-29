@@ -2,6 +2,7 @@
 
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-serif: "Instrument Serif", "Playfair Display", Georgia, serif;
   --font-mono: "JetBrains Mono", monospace;
 
   --color-poltek-navy: #0F172A;
@@ -9,6 +10,60 @@
   --color-poltek-sky: #0284C7;
   --color-poltek-cyan: #06B6D4;
   --color-poltek-gold: #D97706;
+
+  /* Sovereign Academic Precision Design Tokens */
+  --color-ssn-navy: #0B1F4B;
+  --color-ssn-royal: #1D5FD6;
+  --color-ssn-gold: #C8962E;
+  --color-ssn-canvas: #F4F7FB;
+  --color-ssn-border: #E2E8F0;
+}
+
+/* Swiss Institutional Dot Grid (24px spacing, subtle 0.35 opacity) */
+.swiss-dot-canvas {
+  background-image: radial-gradient(#CBD5E1 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Ultra-faint architectural dot & minimal circuit-line motif (3-4% opacity) for slim greeting/status strip */
+.ssn-circuit-watermark {
+  background-image:
+    radial-gradient(rgba(11, 31, 75, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(29, 95, 214, 0.03) 1px, transparent 1px);
+  background-size: 16px 16px, 64px 64px;
+}
+
+@keyframes gatewayReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-gateway-reveal {
+  animation: gatewayReveal 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-gateway-delay-1 {
+  animation: gatewayReveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+}
+
+.animate-gateway-delay-2 {
+  animation: gatewayReveal 0.95s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-gateway-reveal,
+  .animate-gateway-delay-1,
+  .animate-gateway-delay-2 {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
 
 html {

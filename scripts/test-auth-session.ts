@@ -6,8 +6,8 @@
  */
 
 import { NextRequest } from 'next/server';
-import { prisma } from '../src/lib/prisma';
-import { mockStore } from '../src/lib/mockStore';
+import { prisma } from '../src/lib/db/prisma';
+import { mockStore } from '../src/lib/db/mockStore';
 import { hashSessionToken, IDLE_TIMEOUT_MS } from '../src/lib/auth/session';
 import { checkRateLimit, resetRateLimit, MAX_FAILED_ATTEMPTS } from '../src/lib/auth/rate-limit';
 

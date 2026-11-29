@@ -6,7 +6,7 @@ import {
   clearSessionCookie,
   validateSession,
 } from '@/lib/auth/session';
-import { extractClientIp, logAuditEvent } from '@/lib/audit';
+import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 
 export async function POST(request: NextRequest) {
   const clientIp = extractClientIp(request);
@@ -63,6 +63,8 @@ export async function POST(request: NextRequest) {
     path: '/',
     maxAge: 0,
   });
+
+  response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
 
   return response;
 }

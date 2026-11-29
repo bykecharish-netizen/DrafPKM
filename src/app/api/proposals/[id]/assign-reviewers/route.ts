@@ -1,12 +1,70 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { requireRole } from '@/lib/rbac/requireRole';
 import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
-import { validateReviewerAssignments } from '@/lib/rbac/coiGuard';
+import {
+  validateReviewerAssignments,
+  getEligibleReviewersForProposal,
+} from '@/lib/rbac/coiGuard';
 import { assignReviewersSchema } from '@/lib/rbac/dto';
-import { logAuditEvent } from '@/lib/audit';
+import { logAuditEvent } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
+
+/**
+ * GET /api/proposals/[id]/assign-reviewers
+ * Mengembalikan HANYA kandidat Pereviu yang lolos 3 filter server sekaligus (P07 & P08):
+ * (a) Peran REVIEWER & status ketersediaan AKTIF (mengecualikan TUGAS_BELAJAR & NONAKTIF)
+ * (b) kelompok_keilmuan cocok dengan proposal
+ * (c) Bebas Konflik Kepentingan dari tim pengusul (ketua/anggota)
+ */
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+
+  const authResult = await requireRole(
+    request,
+    [Role.KA_PPM, Role.SEKRETARIS_PPM, Role.STAF_PPM, Role.ADMIN],
+    `GET_ELIGIBLE_REVIEWERS_${id}`
+  );
+
+  if (!authResult.authorized) {
+    return authResult.response;
+  }
+
+  const { session, clientIp } = authResult;
+
+  const isAllowed = await assertProposalInScope(
+    id,
+    session,
+    'GET_ELIGIBLE_REVIEWERS',
+    clientIp
+  );
+
+  if (!isAllowed) {
+    return NextResponse.json(
+      { error: 'Akses ditolak: Anda tidak memiliki wewenang mengelola berkas ini' },
+      { status: 403 }
+    );
+  }
+
+  const result = await getEligibleReviewersForProposal(id);
+  if (!result.proposal) {
+    return NextResponse.json(
+      { error: 'Proposal tidak ditemukan' },
+      { status: 404 }
+    );
+  }
+
+  return NextResponse.json({
+    success: true,
+    proposal: result.proposal,
+    data: result.eligible,
+    excluded: result.excluded,
+  });
+}
 
 export async function POST(
   request: NextRequest,
@@ -16,7 +74,7 @@ export async function POST(
 
   const authResult = await requireRole(
     request,
-    [Role.KA_PPM],
+    [Role.KA_PPM, Role.SEKRETARIS_PPM, Role.ADMIN],
     `ASSIGN_REVIEWERS_${id}`
   );
 
@@ -24,7 +82,7 @@ export async function POST(
     return authResult.response;
   }
 
-  const { user, session, clientIp } = authResult;
+  const { user, session, activeRole, clientIp } = authResult;
 
   // 1. Verifikasi Otorisasi Berkas Sisi Server (Anti-IDOR / BOLA)
   const isAllowed = await assertProposalInScope(
@@ -97,6 +155,44 @@ export async function POST(
       );
     }
 
+    // 4b. Penegakan 3 Syarat Kelayakan Server-Side (P07 & P08):
+    // (a) Peran REVIEWER & status AKTIF (bukan TUGAS_BELAJAR / NONAKTIF),
+    // (b) kelompok_keilmuan cocok dengan proposal, (c) Bebas COI.
+    const eligibilityReport = await getEligibleReviewersForProposal(proposal.id);
+    const eligibleIds = new Set(eligibilityReport.eligible.map((r) => r.id));
+    const eligibilityErrors: string[] = [];
+
+    for (const item of assignments) {
+      if (!eligibleIds.has(item.reviewer_id)) {
+        const excludedEntry = eligibilityReport.excluded.find((e) => e.id === item.reviewer_id);
+        const reason = excludedEntry
+          ? `${excludedEntry.nama_lengkap}: ${excludedEntry.exclusion_reasons.join('; ')}`
+          : `Pengguna ID '${item.reviewer_id}' bukan penelaah aktif yang memenuhi syarat.`;
+        eligibilityErrors.push(reason);
+      }
+    }
+
+    if (eligibilityErrors.length > 0) {
+      await logAuditEvent({
+        actor_id: user.id,
+        active_role: activeRole,
+        ip_address: clientIp,
+        action_type: 'REVIEWER_ASSIGNMENT_ELIGIBILITY_BLOCKED',
+        target_id: proposal.id,
+        status_code: 403,
+        details: `Penugasan penelaah ditolak filter 3 syarat (P08): ${eligibilityErrors.join(' | ')}`,
+      });
+
+      return NextResponse.json(
+        {
+          error:
+            'Penunjukan penelaah ditolak: Kandidat tidak memenuhi syarat (status AKTIF, kesesuaian kelompok keilmuan, & bebas COI).',
+          details: eligibilityErrors,
+        },
+        { status: 403 }
+      );
+    }
+
     // 5. Simpan Penugasan Penelaah (Slot 1, 2, 3) dalam Transaksi Database
     try {
       await prisma.$transaction(async (tx) => {
@@ -144,12 +240,12 @@ export async function POST(
     // 6. Catat ke Audit Log Permanen
     await logAuditEvent({
       actor_id: user.id,
-      active_role: Role.KA_PPM,
+      active_role: activeRole,
       ip_address: clientIp,
       action_type: 'ASSIGN_REVIEWERS',
       target_id: proposal.id,
       status_code: 200,
-      details: `Ka. Pusat PPM (${user.nama_lengkap}) menugaskan ${assignments.length} penelaah untuk proposal '${proposal.judul}'. Lolos pemeriksaan Anti-COI.`,
+      details: `${activeRole} (${user.nama_lengkap}) menugaskan ${assignments.length} penelaah untuk proposal '${proposal.judul}'. Lolos filter 3 syarat (AKTIF, Keilmuan Cocok, Bebas COI).`,
     });
 
     return NextResponse.json({

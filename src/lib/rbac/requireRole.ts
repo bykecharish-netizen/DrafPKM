@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
 import { getCurrentSession, SessionWithUser } from '@/lib/auth/session';
-import { extractClientIp, logAuditEvent } from '@/lib/audit';
+import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 
 export interface RoleAuthSuccess {
   authorized: true;

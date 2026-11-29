@@ -10,9 +10,9 @@ import fs from 'fs';
 import path from 'path';
 import { NextRequest } from 'next/server';
 import { Role } from '@prisma/client';
-import { sanitizeHtml, sanitizePlainText, isSafeUrl } from '../src/lib/sanitization';
-import { validatePdfFile, FileValidationError } from '../src/lib/storage';
-import { mockStore } from '../src/lib/mockStore';
+import { sanitizeHtml, sanitizePlainText, isSafeUrl } from '../src/lib/security/sanitization';
+import { validatePdfFile, FileValidationError } from '../src/lib/security/storage';
+import { mockStore } from '../src/lib/db/mockStore';
 import { hashSessionToken } from '../src/lib/auth/session';
 
 // Impor Route Handlers

@@ -1,17 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { hashPassword, validatePassword } from '@/lib/auth/password';
-import { logAuditEvent, extractClientIp, sanitizeLogInput } from '@/lib/audit';
-import { verifyMasterRegistrationEligibility } from '@/services/profileService';
+import { logAuditEvent, extractClientIp, sanitizeLogInput } from '@/lib/security/audit';
+import { verifyMasterRegistrationEligibility, findMasterEntity } from '@/services/profileService';
 import { Role } from '@prisma/client';
 
 const registerSchema = z
   .object({
     role_type: z
       .enum(['TARUNA', 'DOSEN_PENGUSUL', 'REVIEWER', 'KAPRODI'])
-      .default('TARUNA'),
+      .optional(),
     nip_npm: z
       .string()
       .trim()
@@ -26,9 +26,10 @@ const registerSchema = z
       .string()
       .trim()
       .min(3, 'Nama lengkap minimal 3 karakter')
-      .max(150, 'Nama lengkap maksimal 150 karakter'),
+      .max(150, 'Nama lengkap maksimal 150 karakter')
+      .optional(),
     gelar: z.string().trim().max(50).optional(),
-    prodi: z.string().trim().min(2, 'Program studi wajib dipilih'),
+    prodi: z.string().trim().min(2, 'Program studi wajib dipilih').optional(),
     kelompok_keilmuan: z.string().trim().max(100).optional(),
     kelas: z.string().trim().max(20).optional(),
     no_hp: z
@@ -74,21 +75,32 @@ export async function POST(request: NextRequest) {
       password,
     } = parseResult.data;
 
-    // Pemetaan kategori pendaftaran ke Peran Sistem (RBAC)
-    let assignedRole: Role = Role.PENGUSUL;
-    if (role_type === 'REVIEWER') {
-      assignedRole = Role.REVIEWER;
-    } else if (role_type === 'KAPRODI') {
-      assignedRole = Role.KAPRODI;
-    } else {
-      assignedRole = Role.PENGUSUL; // TARUNA dan DOSEN_PENGUSUL bertindak sebagai Pengusul Proposal
-    }
-
     const cleanIdentifier = sanitizeLogInput(nip_npm);
 
-    // 1. Verifikasi Master SDM / Siakad & Anti-Eskalasi Peran Ilegal (Kontrol 2.3.1)
-    const eligibility = verifyMasterRegistrationEligibility(nip_npm, role_type);
-    if (!eligibility.eligible) {
+    // 1. Verifikasi Master SDM / Siakad & Identity-Driven Role Provisioning (Kontrol 2.3.1)
+    let verifiedMaster = findMasterEntity(nip_npm);
+
+    if (role_type) {
+      const eligibility = verifyMasterRegistrationEligibility(nip_npm, role_type);
+      if (!eligibility.eligible) {
+        await logAuditEvent({
+          actor_id: null,
+          active_role: null,
+          ip_address: clientIp,
+          action_type: 'REGISTER_UNAUTHORIZED_IDENTITY_ATTEMPT',
+          target_id: cleanIdentifier,
+          status_code: 403,
+          details: `Upaya pendaftaran ditolak: ${eligibility.reason}`,
+        });
+
+        return NextResponse.json(
+          { error: eligibility.reason },
+          { status: 403 }
+        );
+      }
+      verifiedMaster = eligibility.masterData!;
+    } else if (!verifiedMaster) {
+      const reason = `NIP/NPM '${nip_npm}' tidak terdaftar dalam basis data Master SDM / Siakad Poltek SSN. Hubungi Bagian Administrasi Akademik.`;
       await logAuditEvent({
         actor_id: null,
         active_role: null,
@@ -96,14 +108,28 @@ export async function POST(request: NextRequest) {
         action_type: 'REGISTER_UNAUTHORIZED_IDENTITY_ATTEMPT',
         target_id: cleanIdentifier,
         status_code: 403,
-        details: `Upaya pendaftaran ditolak: ${eligibility.reason}`,
+        details: `Upaya pendaftaran ditolak: ${reason}`,
       });
 
       return NextResponse.json(
-        { error: eligibility.reason },
+        { error: reason },
         { status: 403 }
       );
     }
+
+    // Petakan seluruh peran sah dari Master SDM/Siakad (sehingga Kaprodi & Reviewer tetap otomatis memiliki PENGUSUL)
+    const validRoleEnumSet = new Set<string>(Object.values(Role));
+    const provisionedRoles: Role[] = verifiedMaster.allowed_roles
+      .filter((r) => validRoleEnumSet.has(r))
+      .map((r) => r as Role);
+
+    if (provisionedRoles.length === 0) {
+      provisionedRoles.push(Role.PENGUSUL);
+    }
+
+    const primaryRole: Role = provisionedRoles.includes(Role.PENGUSUL)
+      ? Role.PENGUSUL
+      : provisionedRoles[0];
 
     // 2. Validasi Kebijakan Kata Sandi (Anti-Weak & Anti-Leaked Password ASVS V2.1.7)
     const passValidation = validatePassword(password, nip_npm);
@@ -115,12 +141,12 @@ export async function POST(request: NextRequest) {
     }
 
     // Gunakan data master untuk atribut profil terverifikasi (Auto-Fill Master Profil)
-    const verifiedMaster = eligibility.masterData!;
-    const finalNama = (nama_lengkap && nama_lengkap.trim() !== '') ? nama_lengkap.trim() : verifiedMaster.nama_lengkap;
+    const finalNama = verifiedMaster.nama_lengkap || (nama_lengkap ? nama_lengkap.trim() : '');
     const finalGelar = verifiedMaster.gelar || gelar || null;
-    const finalProdi = (prodi && prodi.trim() !== '') ? prodi.trim() : verifiedMaster.prodi;
-    const finalKelompok = kelompok_keilmuan || verifiedMaster.kelompok_keilmuan || null;
-    const finalKelas = (kelas && kelas.trim() !== '') ? kelas.trim() : (verifiedMaster.kelas || null);
+    const finalJabatan = verifiedMaster.jabatan || null;
+    const finalProdi = verifiedMaster.prodi || (prodi ? prodi.trim() : '');
+    const finalKelompok = verifiedMaster.kelompok_keilmuan || kelompok_keilmuan || null;
+    const finalKelas = verifiedMaster.kelas || (kelas ? kelas.trim() : null);
 
     // 3. Periksa apakah NIP/NPM atau Email sudah terdaftar
     let isDuplicate = false;
@@ -163,7 +189,11 @@ export async function POST(request: NextRequest) {
     const password_hash = await hashPassword(password, nip_npm);
 
     // 5. Simpan User Baru ke Database / MockStore
-    let newUser: any = null;
+    let newUser: {
+      id: string;
+      nip_npm: string;
+      nama_lengkap: string;
+    };
     try {
       newUser = await prisma.user.create({
         data: {
@@ -172,13 +202,16 @@ export async function POST(request: NextRequest) {
           password_hash,
           nama_lengkap: finalNama,
           gelar: finalGelar,
+          jabatan: finalJabatan,
           prodi: finalProdi,
           kelompok_keilmuan: finalKelompok,
           kelas: finalKelas,
           no_hp: no_hp || null,
           is_active: true,
+          verification_status: 'PENDING_VERIFICATION',
+          availability_status: 'AKTIF',
           roles: {
-            create: [{ role: assignedRole }],
+            create: provisionedRoles.map((r) => ({ role: r })),
           },
         },
         include: {
@@ -187,57 +220,65 @@ export async function POST(request: NextRequest) {
       });
     } catch {
       const newMockId = `u-new-${Date.now()}`;
-      newUser = {
+      const mockCreated = {
         id: newMockId,
         nip_npm,
         email: email.toLowerCase(),
         password_hash,
         nama_lengkap: finalNama,
         gelar: finalGelar,
+        jabatan: finalJabatan,
         prodi: finalProdi,
         kelompok_keilmuan: finalKelompok,
         kelas: finalKelas,
         no_hp: no_hp || null,
         is_active: true,
+        verification_status: 'PENDING_VERIFICATION' as const,
+        availability_status: 'AKTIF' as const,
         created_at: new Date(),
-        roles: [
-          {
-            id: `r-new-${Date.now()}`,
-            user_id: newMockId,
-            role: assignedRole,
-          },
-        ],
+        roles: provisionedRoles.map((r, idx) => ({
+          id: `r-new-${Date.now()}-${idx}`,
+          user_id: newMockId,
+          role: r,
+        })),
       };
-      mockStore.users.push(newUser);
+      mockStore.users.push(mockCreated);
+      newUser = mockCreated;
     }
 
     // 4. Catat ke Audit Log Permanen
     await logAuditEvent({
       actor_id: newUser.id,
-      active_role: assignedRole,
+      active_role: primaryRole,
       ip_address: clientIp,
       action_type: 'USER_REGISTRATION',
       target_id: newUser.id,
       status_code: 201,
-      details: `Pendaftaran akun mandiri baru berhasil untuk '${nama_lengkap}' (${nip_npm}) dengan peran ${assignedRole} dari prodi ${prodi}.`,
+      details: `Pendaftaran akun mandiri baru berhasil untuk '${finalNama}' (${nip_npm}) dengan peran [${provisionedRoles.join(', ')}] dari prodi ${finalProdi}. Status verifikasi: PENDING_VERIFICATION.`,
     });
 
     return NextResponse.json(
       {
         success: true,
-        message: 'Registrasi akun berhasil. Silakan masuk menggunakan NIP/NPM dan kata sandi Anda.',
+        message:
+          'Registrasi akun berhasil. Akun Anda berstatus MENUNGGU VERIFIKASI Sekretaris PPM sebelum dapat digunakan untuk masuk.',
         data: {
           id: newUser.id,
           nip_npm: newUser.nip_npm,
           nama_lengkap: newUser.nama_lengkap,
+          jabatan: finalJabatan,
+          verification_status: 'PENDING_VERIFICATION',
+          availability_status: 'AKTIF',
+          roles: provisionedRoles,
         },
       },
       { status: 201 }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error saat registrasi user:', error);
+    const message = error instanceof Error ? error.message : 'Gagal memproses registrasi';
     return NextResponse.json(
-      { error: error.message || 'Gagal memproses registrasi' },
+      { error: message },
       { status: 500 }
     );
   }

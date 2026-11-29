@@ -15,21 +15,38 @@ enum Role {
   REVIEWER
   DIREKTUR
   ADMIN
+  STAF_PPM
+  SEKRETARIS_PPM
+}
+
+enum VerificationStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+}
+
+enum AvailabilityStatus {
+  AKTIF
+  TUGAS_BELAJAR
+  NONAKTIF
 }
 
 model User {
-  id                 String    @id @default(uuid())
-  nip_npm            String    @unique
-  email              String    @unique
-  password_hash      String
-  nama_lengkap       String
-  gelar              String?
-  prodi              String?
-  kelompok_keilmuan  String?
-  kelas              String?
-  no_hp              String?
-  is_active          Boolean   @default(true)
-  created_at         DateTime  @default(now())
+  id                  String             @id @default(uuid())
+  nip_npm             String             @unique
+  email               String             @unique
+  password_hash       String
+  nama_lengkap        String
+  gelar               String?
+  jabatan             String?
+  prodi               String?
+  kelompok_keilmuan   String?
+  kelas               String?
+  no_hp               String?
+  is_active           Boolean            @default(true)
+  verification_status VerificationStatus @default(VERIFIED)
+  availability_status AvailabilityStatus @default(AKTIF)
+  created_at          DateTime           @default(now())
 
   // Relasi
   roles              UserRole[]
@@ -81,6 +98,7 @@ model Proposal {
   status             String           // e.g., "DRAFT", "MENUNGGU_VALIDASI_PRODI", "TERVERIFIKASI_ADMIN", "PENILAIAN_REVIEWER", "DISETUJUI", "REVISI"
   ketua_id           String
   prodi              String
+  kelompok_keilmuan  String?
   file_url           String
   sanitized_file_url String?
   skor_rata_rata     Float?
@@ -94,6 +112,7 @@ model Proposal {
 
   @@index([ketua_id])
   @@index([prodi])
+  @@index([kelompok_keilmuan])
   @@index([status])
   @@index([tahap])
   @@map("proposals")

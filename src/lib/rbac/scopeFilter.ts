@@ -1,8 +1,8 @@
 import { Prisma, Role } from '@prisma/client';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import type { SessionWithUser } from '@/lib/auth/session';
-import { logAuditEvent } from '@/lib/audit';
+import { logAuditEvent } from '@/lib/security/audit';
 
 /**
  * Menghasilkan klausa WHERE Prisma otomatis berdasarkan konteks sesi server aktif
@@ -56,6 +56,8 @@ export function getProposalScopeFilter(
     case Role.KA_PPM:
     case Role.DIREKTUR:
     case Role.ADMIN:
+    case Role.STAF_PPM:
+    case Role.SEKRETARIS_PPM:
       // Akses institusional lintas program studi
       roleFilter = {};
       break;
@@ -110,6 +112,8 @@ export async function isProposalInScope(
       case Role.KA_PPM:
       case Role.DIREKTUR:
       case Role.ADMIN:
+      case Role.STAF_PPM:
+      case Role.SEKRETARIS_PPM:
         return true;
       default:
         return false;

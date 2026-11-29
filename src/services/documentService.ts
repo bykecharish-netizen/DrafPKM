@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { saveProposalFile, SavedFileInfo } from '@/lib/storage';
+import { saveProposalFile, SavedFileInfo } from '@/lib/security/storage';
 
 /**
  * Service untuk manipulasi dokumen PDF dan pembangkitan QR Code tanda tangan digital

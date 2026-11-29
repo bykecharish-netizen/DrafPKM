@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { getCurrentSession } from '@/lib/auth/session';
-import { extractClientIp, logAuditEvent } from '@/lib/audit';
+import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 import { switchRoleSchema } from '@/lib/validation/authSchemas';
 
 export { switchRoleSchema };

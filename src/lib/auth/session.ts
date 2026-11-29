@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import type { Session, User, UserRole } from '@prisma/client';
 
 export const SESSION_COOKIE_NAME = 'session_token';
@@ -93,8 +93,13 @@ export async function validateSession(rawToken: string): Promise<SessionWithUser
     });
 
     if (session) {
-      // 1. Pemutusan sesi seketika jika akun dinonaktifkan
-      if (!session.user.is_active) {
+      // 1. Pemutusan sesi seketika jika akun dinonaktifkan, belum terverifikasi, atau peran aktif dicabut
+      const hasActiveRole = session.user.roles.some((r) => r.role === session.active_role);
+      const isVerified =
+        !('verification_status' in session.user) ||
+        session.user.verification_status === 'VERIFIED';
+
+      if (!session.user.is_active || !isVerified || !hasActiveRole) {
         await prisma.session.delete({
           where: { id: session.id },
         }).catch(() => null);
@@ -141,7 +146,14 @@ export async function validateSession(rawToken: string): Promise<SessionWithUser
   if (!mockSess) return null;
 
   const mockUser = mockStore.users.find((u) => u.id === mockSess.user_id);
-  if (!mockUser || !mockUser.is_active) {
+  const mockHasActiveRole = mockUser
+    ? mockUser.roles.some((r) => r.role === mockSess.active_role)
+    : false;
+  const mockIsVerified = mockUser
+    ? mockUser.verification_status === 'VERIFIED'
+    : false;
+
+  if (!mockUser || !mockUser.is_active || !mockIsVerified || !mockHasActiveRole) {
     mockStore.sessions.delete(token_hash);
     return null;
   }
@@ -179,6 +191,33 @@ export async function destroySession(rawToken: string): Promise<void> {
     // ignore
   }
   mockStore.sessions.delete(token_hash);
+}
+
+/**
+ * Memutus seluruh sesi aktif milik suatu pengguna secara instan (mis. saat peran dicabut,
+ * pergantian KAPRODI, penolakan verifikasi, atau penonaktifan akun oleh Sekretaris PPM/Admin).
+ */
+export async function invalidateUserSessions(userId: string): Promise<number> {
+  if (!userId) return 0;
+
+  let removedCount = 0;
+  try {
+    const res = await prisma.session.deleteMany({
+      where: { user_id: userId },
+    });
+    removedCount += res.count;
+  } catch {
+    // Fallback in-memory mock store
+  }
+
+  for (const [tokenHash, sess] of mockStore.sessions.entries()) {
+    if (sess.user_id === userId) {
+      mockStore.sessions.delete(tokenHash);
+      removedCount += 1;
+    }
+  }
+
+  return removedCount;
 }
 
 /**

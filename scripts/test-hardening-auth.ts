@@ -8,7 +8,8 @@ import { NextRequest } from 'next/server';
 import { POST as loginHandler } from '@/app/api/auth/login/route';
 import { POST as switchRoleHandler } from '@/app/api/auth/switch-role/route';
 import { POST as validateCplHandler } from '@/app/api/proposals/[id]/validate-cpl/route';
-import { mockStore } from '@/lib/mockStore';
+import { mockStore } from '@/lib/db/mockStore';
+import { sanitizeLogInput } from '@/lib/security/audit';
 
 interface TestResult {
   code: string;
@@ -223,6 +224,34 @@ async function runHardeningTests() {
     'Penguncian Alur (No Skipping Steps: Akses API Kaprodi saat active_role = PENGUSUL)',
     skipStepBlocked,
     `HTTP ${skipStepRes.status} (Ditolak 403 Forbidden - Wajib lewat switch-role terlebih dahulu)`
+  );
+
+  // --------------------------------------------------------------------------
+  // TEST 7: Anti-Log Injection ([\r\n\t]) & Safe JSON Serialization (Kontrol 1.2.3)
+  // --------------------------------------------------------------------------
+  const logPayload = '198503152010121001\r\n[FAKE] ADMIN LOGIN\tSUCCESS';
+  const sanitizedLog = sanitizeLogInput(logPayload);
+  const noControlChars = !/[\r\n\t]/.test(sanitizedLog);
+
+  const crlfLoginReq = createJsonRequest('http://localhost:3000/api/auth/login', 'POST', {
+    identifier: logPayload,
+    password: 'Password123!#',
+  });
+  const crlfLoginRes = await loginHandler(crlfLoginReq);
+  const crlfRawText = await crlfLoginRes.text();
+  let crlfParsedValid = false;
+  try {
+    const parsedJson = JSON.parse(crlfRawText);
+    crlfParsedValid = typeof parsedJson?.error === 'string';
+  } catch {
+    crlfParsedValid = false;
+  }
+
+  recordTest(
+    'HARDEN-08',
+    'Anti-Log Injection ([\\r\\n\\t]) & Safe JSON Serialization pada Login',
+    noControlChars && crlfLoginRes.status === 401 && crlfParsedValid,
+    `Sanitized: "${sanitizedLog}" (No CR/LF/TAB: ${noControlChars}), HTTP ${crlfLoginRes.status}, JSON Valid: ${crlfParsedValid}`
   );
 
   // --------------------------------------------------------------------------

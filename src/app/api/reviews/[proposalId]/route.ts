@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { requireRole } from '@/lib/rbac/requireRole';
 import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
 import { assertNoConflictOfInterest } from '@/lib/rbac/coiGuard';
 import { verifyPassword } from '@/lib/auth/password';
 import { submitReviewSchema } from '@/lib/rbac/dto';
-import { sanitizeHtml } from '@/lib/sanitization';
-import { logAuditEvent } from '@/lib/audit';
+import { sanitizeHtml } from '@/lib/security/sanitization';
+import { logAuditEvent } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
 
 export async function POST(

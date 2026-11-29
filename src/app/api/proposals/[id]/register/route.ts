@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { requireRole } from '@/lib/rbac/requireRole';
 import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
-import { logAuditEvent } from '@/lib/audit';
+import { logAuditEvent } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
 
 /**
@@ -44,7 +44,7 @@ export async function POST(
 
   const authResult = await requireRole(
     request,
-    [Role.KA_PPM],
+    [Role.KA_PPM, Role.STAF_PPM],
     `REGISTER_PROPOSAL_${id}`
   );
 
@@ -52,7 +52,7 @@ export async function POST(
     return authResult.response;
   }
 
-  const { user, session, clientIp } = authResult;
+  const { user, session, activeRole, clientIp } = authResult;
 
   // 1. Verifikasi Otorisasi Berkas Sisi Server (Anti-IDOR / BOLA)
   const isAllowed = await assertProposalInScope(
@@ -143,12 +143,12 @@ export async function POST(
   // 5. Catat ke Audit Log
   await logAuditEvent({
     actor_id: user.id,
-    active_role: Role.KA_PPM,
+    active_role: activeRole,
     ip_address: clientIp,
     action_type: 'REGISTER_PROPOSAL',
     target_id: proposal.id,
     status_code: 200,
-    details: `Ka. Pusat PPM (${user.nama_lengkap}) menerbitkan Nomor Registrasi '${noRegistrasi}' untuk proposal '${proposal.judul}'.`,
+    details: `${activeRole} (${user.nama_lengkap}) menerbitkan Nomor Registrasi '${noRegistrasi}' untuk proposal '${proposal.judul}'.`,
   });
 
   return NextResponse.json({

@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# temporary test & browser artifacts
+.puppeteer_tmp_*
+.audit-evidence/

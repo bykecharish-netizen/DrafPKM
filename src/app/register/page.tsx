@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 import { getCurrentSession } from '@/lib/auth/session';
-import RegisterForm from './RegisterForm';
+import RegisterForm from '@/components/auth/RegisterForm';
 
 async function AuthCheck() {
   const session = await getCurrentSession();

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { getCurrentSession } from '@/lib/auth/session';
 import { Role } from '@prisma/client';
 
@@ -50,9 +50,12 @@ export async function GET(request: NextRequest) {
         nip_npm: true,
         nama_lengkap: true,
         gelar: true,
+        jabatan: true,
         prodi: true,
         kelompok_keilmuan: true,
         kelas: true,
+        verification_status: true,
+        availability_status: true,
         roles: {
           select: {
             role: true,
@@ -70,9 +73,12 @@ export async function GET(request: NextRequest) {
       nip_npm: u.nip_npm,
       nama_lengkap: u.nama_lengkap,
       gelar: u.gelar,
+      jabatan: u.jabatan ?? null,
       prodi: u.prodi,
       kelompok_keilmuan: u.kelompok_keilmuan,
       kelas: u.kelas,
+      verification_status: u.verification_status ?? 'VERIFIED',
+      availability_status: u.availability_status ?? 'AKTIF',
       roles: u.roles.map((r) => r.role),
     }));
 
@@ -103,9 +109,12 @@ export async function GET(request: NextRequest) {
       nip_npm: u.nip_npm,
       nama_lengkap: u.nama_lengkap,
       gelar: u.gelar,
+      jabatan: u.jabatan ?? null,
       prodi: u.prodi,
       kelompok_keilmuan: u.kelompok_keilmuan,
       kelas: u.kelas,
+      verification_status: u.verification_status ?? 'VERIFIED',
+      availability_status: u.availability_status ?? 'AKTIF',
       roles: u.roles.map((r) => r.role),
     }));
 

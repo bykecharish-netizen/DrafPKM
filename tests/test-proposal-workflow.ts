@@ -1,5 +1,5 @@
 import { Role } from '@prisma/client';
-import { mockStore } from '@/lib/mockStore';
+import { mockStore } from '@/lib/db/mockStore';
 import { checkConflictOfInterest, validateReviewerAssignments } from '@/lib/rbac/coiGuard';
 import { hashPassword, verifyPassword } from '@/lib/auth/password';
 

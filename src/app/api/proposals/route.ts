@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { requireRole } from '@/lib/rbac/requireRole';
 import { getProposalScopeFilter } from '@/lib/rbac/scopeFilter';
 import { sanitizeProposalListDto } from '@/lib/rbac/dto';
-import { saveProposalFile, FileValidationError } from '@/lib/storage';
-import { sanitizePlainText, isSafeUrl } from '@/lib/sanitization';
-import { logAuditEvent, extractClientIp } from '@/lib/audit';
+import { saveProposalFile, FileValidationError } from '@/lib/security/storage';
+import { sanitizePlainText, isSafeUrl } from '@/lib/security/sanitization';
+import { logAuditEvent, extractClientIp } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
 import crypto from 'crypto';
 
@@ -25,6 +25,8 @@ export async function GET(request: NextRequest) {
       Role.REVIEWER,
       Role.DIREKTUR,
       Role.ADMIN,
+      Role.STAF_PPM,
+      Role.SEKRETARIS_PPM,
     ],
     'GET_PROPOSALS_LIST'
   );
@@ -49,6 +51,7 @@ export async function GET(request: NextRequest) {
             nip_npm: true,
             nama_lengkap: true,
             gelar: true,
+            jabatan: true,
             email: true,
             prodi: true,
           },
@@ -96,9 +99,12 @@ export async function GET(request: NextRequest) {
         return p.prodi === user.prodi;
       }
       if (activeRole === Role.REVIEWER) {
-        return p.reviews.some((r) => r.reviewer_id === user.id);
+        const isAssigned = p.reviews.some((r) => r.reviewer_id === user.id);
+        const hasCoi =
+          p.ketua_id === user.id || p.members.some((m) => m.user_id === user.id);
+        return isAssigned && !hasCoi;
       }
-      return true; // KA_PPM, DIREKTUR, ADMIN
+      return true; // KA_PPM, DIREKTUR, ADMIN, STAF_PPM, SEKRETARIS_PPM
     });
 
     proposals = filteredMock.map((p) => {
@@ -111,6 +117,7 @@ export async function GET(request: NextRequest) {
               nip_npm: ketuaUser.nip_npm,
               nama_lengkap: ketuaUser.nama_lengkap,
               gelar: ketuaUser.gelar,
+              jabatan: ketuaUser.jabatan,
               email: ketuaUser.email,
               prodi: ketuaUser.prodi,
             }
@@ -145,6 +152,17 @@ export async function GET(request: NextRequest) {
           };
         }),
       };
+    });
+  }
+
+  // Defense-in-depth COI filter pada pembacaan daftar untuk peran REVIEWER (P07)
+  if (activeRole === Role.REVIEWER) {
+    proposals = proposals.filter((p) => {
+      const isKetua = p.ketua_id === user.id || (p.ketua?.nip_npm && p.ketua.nip_npm === user.nip_npm);
+      const isMember = (p.members || []).some(
+        (m: any) => m.user_id === user.id || (m.user?.nip_npm && m.user.nip_npm === user.nip_npm)
+      );
+      return !isKetua && !isMember;
     });
   }
 
@@ -196,6 +214,20 @@ export async function GET(request: NextRequest) {
         if (userReview && !userReview.is_locked) {
           category = 'PENDING';
         } else if (prop.status === 'DISETUJUI' || (userReview && userReview.is_locked)) {
+          category = 'DONE';
+        } else {
+          category = 'IN_PROGRESS';
+        }
+        break;
+
+      case Role.STAF_PPM:
+        if (
+          prop.status === 'MENUNGGU_REGISTRASI_PPM' ||
+          !prop.no_registrasi ||
+          prop.status === 'REVISI'
+        ) {
+          category = 'PENDING';
+        } else if (['DISETUJUI', 'SELESAI', 'DITOLAK'].includes(prop.status)) {
           category = 'DONE';
         } else {
           category = 'IN_PROGRESS';
@@ -284,6 +316,7 @@ export async function POST(request: NextRequest) {
     const contentType = request.headers.get('content-type') || '';
     let judul = '';
     let skema = 'PKM-KC';
+    let kelompokKeilmuan = '';
     let fileUrl = '';
     let anggotaList: Array<{ user_id: string; peran_tim: string }> = [];
 
@@ -291,6 +324,7 @@ export async function POST(request: NextRequest) {
       const formData = await request.formData();
       judul = (formData.get('judul') as string) || '';
       skema = (formData.get('skema') as string) || 'PKM-KC';
+      kelompokKeilmuan = (formData.get('kelompok_keilmuan') as string) || '';
       const rawAnggota = formData.get('anggota') as string;
       const file = formData.get('file') as File | null;
 
@@ -333,14 +367,18 @@ export async function POST(request: NextRequest) {
       const body = await request.json();
       judul = body.judul;
       skema = body.skema;
+      kelompokKeilmuan = body.kelompok_keilmuan || '';
       fileUrl = body.file_url;
       if (Array.isArray(body.anggota_ids)) {
         anggotaList = body.anggota_ids;
       }
     }
 
-    // Sanitasi Judul Proposal untuk Mencegah XSS (Kontrol 1.2.1 & 1.3.1)
+    // Sanitasi Judul Proposal dan Kelompok Keilmuan untuk Mencegah XSS (Kontrol 1.2.1 & 1.3.1)
     judul = sanitizePlainText(judul);
+    const finalKelompokKeilmuan = sanitizePlainText(
+      kelompokKeilmuan || user.kelompok_keilmuan || 'Kriptografi Terapan'
+    );
 
     if (!judul || judul.trim().length < 5) {
       return NextResponse.json(
@@ -373,7 +411,7 @@ export async function POST(request: NextRequest) {
 
     // Bangkitkan no_agenda otomatis: misal AGD-2026-XXXX
     const currentYear = new Date().getFullYear();
-    const countTotal = await prisma.proposal.count();
+    const countTotal = await prisma.proposal.count().catch(() => mockStore.proposals.length);
     const sequence = String(countTotal + 1).padStart(4, '0');
     const randomSalt = crypto.randomBytes(2).toString('hex').toUpperCase();
     const noAgenda = `AGD-${currentYear}-${sequence}-${randomSalt}`;
@@ -385,13 +423,14 @@ export async function POST(request: NextRequest) {
         const proposal = await tx.proposal.create({
           data: {
             no_agenda: noAgenda,
-            no_registrasi: null, // Diterbitkan kemudian oleh Ka. Pusat PPM
+            no_registrasi: null, // Diterbitkan kemudian oleh Ka. Pusat PPM / Staf PPM
             judul: judul.trim(),
             skema: skema.trim(),
             tahap: 'PROPOSAL',
             status: 'MENUNGGU_VALIDASI_PRODI', // Alur Perdir: Pengusul -> Validasi CPL Kaprodi
             ketua_id: ketuaId,
             prodi,
+            kelompok_keilmuan: finalKelompokKeilmuan,
             file_url: fileUrl,
             sanitized_file_url: fileUrl, // Salinan siap blind review
             skor_rata_rata: null,
@@ -417,8 +456,9 @@ export async function POST(request: NextRequest) {
         return proposal;
       });
     } catch {
+      const mockProposalId = `prop-${Date.now()}`;
       newProposal = {
-        id: `prop-${Date.now()}`,
+        id: mockProposalId,
         no_agenda: noAgenda,
         no_registrasi: null,
         judul: judul.trim(),
@@ -427,6 +467,7 @@ export async function POST(request: NextRequest) {
         status: 'MENUNGGU_VALIDASI_PRODI',
         ketua_id: ketuaId,
         prodi,
+        kelompok_keilmuan: finalKelompokKeilmuan,
         file_url: fileUrl,
         sanitized_file_url: fileUrl,
         skor_rata_rata: null,
@@ -435,7 +476,7 @@ export async function POST(request: NextRequest) {
         created_at: new Date(),
         members: anggotaList.map((item, idx) => ({
           id: `pm-${Date.now()}-${idx}`,
-          proposal_id: `prop-${Date.now()}`,
+          proposal_id: mockProposalId,
           user_id: item.user_id,
           peran_tim: item.peran_tim || 'Anggota Tim',
         })),

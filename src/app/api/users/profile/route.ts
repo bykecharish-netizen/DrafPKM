@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { prisma } from '@/lib/prisma';
-import { mockStore } from '@/lib/mockStore';
+import { prisma } from '@/lib/db/prisma';
+import { mockStore } from '@/lib/db/mockStore';
 import { getCurrentSession } from '@/lib/auth/session';
-import { extractClientIp, logAuditEvent } from '@/lib/audit';
+import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 
 /**
  * Skema Zod Ketat untuk Pembaruan Profil (Anti-Mass Assignment / Kontrol 2.1.1)
@@ -49,10 +49,13 @@ export async function GET(request: NextRequest) {
         email: true,
         nama_lengkap: true,
         gelar: true,
+        jabatan: true,
         prodi: true,
         kelompok_keilmuan: true,
         kelas: true,
         no_hp: true,
+        verification_status: true,
+        availability_status: true,
         roles: { select: { role: true } },
       },
     });

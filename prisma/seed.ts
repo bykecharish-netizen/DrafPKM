@@ -1,4 +1,4 @@
-import { PrismaClient, Role } from '@prisma/client';
+import { PrismaClient, Role, VerificationStatus, AvailabilityStatus } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -162,7 +162,173 @@ async function main() {
     },
   });
 
-  console.log('✅ Berhasil menyemai 7 akun pengguna master (beserta multi-peran).');
+  // 7b. Akun Uji Tambahan Evidence Log Kelompok 1 (Aditif - Tanpa Menghapus Data Lama)
+  const kaprodiRks = await prisma.user.upsert({
+    where: { nip_npm: '198304212009122001' },
+    update: {},
+    create: {
+      nip_npm: '198304212009122001',
+      email: 'ratna.wijaya@poltekssn.ac.id',
+      password_hash: passwordHash,
+      nama_lengkap: 'Dr. Ratna Wijaya',
+      gelar: 'S.ST., M.T.',
+      jabatan: 'Ketua Program Studi Rekayasa Keamanan Siber',
+      prodi: 'Rekayasa Keamanan Siber',
+      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
+      kelas: null,
+      no_hp: '081234567898',
+      is_active: true,
+      verification_status: VerificationStatus.VERIFIED,
+      availability_status: AvailabilityStatus.AKTIF,
+      roles: {
+        create: [
+          { role: Role.PENGUSUL },
+          { role: Role.KAPRODI },
+          { role: Role.REVIEWER },
+        ],
+      },
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { nip_npm: '199305102016031004' },
+    update: {},
+    create: {
+      nip_npm: '199305102016031004',
+      email: 'staf.ppm@poltekssn.ac.id',
+      password_hash: passwordHash,
+      nama_lengkap: 'Andi Kurniawan',
+      gelar: 'S.ST.',
+      jabatan: 'Staf Operasional Pusat PPM',
+      prodi: 'Pusat PPM',
+      kelompok_keilmuan: 'Administrasi Sistem Informasi',
+      kelas: null,
+      no_hp: '081234567899',
+      is_active: true,
+      verification_status: VerificationStatus.VERIFIED,
+      availability_status: AvailabilityStatus.AKTIF,
+      roles: {
+        create: [{ role: Role.STAF_PPM }],
+      },
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { nip_npm: '198609182011012003' },
+    update: {},
+    create: {
+      nip_npm: '198609182011012003',
+      email: 'sekretaris.ppm@poltekssn.ac.id',
+      password_hash: passwordHash,
+      nama_lengkap: 'Dewi Anggraini',
+      gelar: 'S.E., M.M.',
+      jabatan: 'Sekretaris Pusat PPM',
+      prodi: 'Pusat PPM',
+      kelompok_keilmuan: 'Tata Kelola & Penjaminan Mutu',
+      kelas: null,
+      no_hp: '081234567800',
+      is_active: true,
+      verification_status: VerificationStatus.VERIFIED,
+      availability_status: AvailabilityStatus.AKTIF,
+      roles: {
+        create: [{ role: Role.SEKRETARIS_PPM }],
+      },
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { nip_npm: '198406152010121008' },
+    update: {},
+    create: {
+      nip_npm: '198406152010121008',
+      email: 'hendro.susilo@poltekssn.ac.id',
+      password_hash: passwordHash,
+      nama_lengkap: 'Dr. Hendro Susilo',
+      gelar: 'S.ST., M.Kom.',
+      jabatan: 'Lektor (Tugas Belajar S3)',
+      prodi: 'Rekayasa Kriptografi',
+      kelompok_keilmuan: 'Kriptografi Terapan',
+      kelas: null,
+      no_hp: '081234567801',
+      is_active: true,
+      verification_status: VerificationStatus.VERIFIED,
+      availability_status: AvailabilityStatus.TUGAS_BELAJAR,
+      roles: {
+        create: [{ role: Role.REVIEWER }, { role: Role.PENGUSUL }],
+      },
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { nip_npm: '198109222006041003' },
+    update: {},
+    create: {
+      nip_npm: '198109222006041003',
+      email: 'teguh.prakoso@poltekssn.ac.id',
+      password_hash: passwordHash,
+      nama_lengkap: 'Dr. Teguh Prakoso',
+      gelar: 'S.Si., M.T.',
+      jabatan: 'Lektor Kepala',
+      prodi: 'Rekayasa Kriptografi',
+      kelompok_keilmuan: 'Kriptografi Terapan',
+      kelas: null,
+      no_hp: '081234567802',
+      is_active: true,
+      verification_status: VerificationStatus.VERIFIED,
+      availability_status: AvailabilityStatus.AKTIF,
+      roles: {
+        create: [{ role: Role.REVIEWER }, { role: Role.PENGUSUL }],
+      },
+    },
+  });
+
+  const tarunaRks = await prisma.user.upsert({
+    where: { nip_npm: '222110088' },
+    update: {},
+    create: {
+      nip_npm: '222110088',
+      email: 'aditya.pratama@poltekssn.ac.id',
+      password_hash: passwordHash,
+      nama_lengkap: 'Aditya Pratama',
+      gelar: null,
+      jabatan: 'Taruna Tingkat III',
+      prodi: 'Rekayasa Keamanan Siber',
+      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
+      kelas: 'K-42',
+      no_hp: '081234567897',
+      is_active: true,
+      verification_status: VerificationStatus.VERIFIED,
+      availability_status: AvailabilityStatus.AKTIF,
+      roles: {
+        create: [{ role: Role.PENGUSUL }],
+      },
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { nip_npm: '198901012015011099' },
+    update: {},
+    create: {
+      nip_npm: '198901012015011099',
+      email: 'farhan.prasetyo@poltekssn.ac.id',
+      password_hash: passwordHash,
+      nama_lengkap: 'Farhan Prasetyo',
+      gelar: 'S.ST., M.T.',
+      jabatan: 'Asisten Ahli',
+      prodi: 'Rekayasa Keamanan Siber',
+      kelompok_keilmuan: 'Forensik Digital & Analisis Malware',
+      kelas: null,
+      no_hp: '081234567803',
+      is_active: true,
+      verification_status: VerificationStatus.PENDING_VERIFICATION,
+      availability_status: AvailabilityStatus.AKTIF,
+      roles: {
+        create: [{ role: Role.PENGUSUL }, { role: Role.REVIEWER }],
+      },
+    },
+  });
+
+  console.log('✅ Berhasil menyemai akun pengguna master (beserta multi-peran & akun uji Kelompok 1).');
 
   // 8. Dummy Proposal 1: Tahap PROPOSAL (Sedang dinilai oleh Reviewer)
   const proposal1 = await prisma.proposal.upsert({
@@ -177,6 +343,7 @@ async function main() {
       status: 'PENILAIAN_REVIEWER',
       ketua_id: dosenMultiPeran.id,
       prodi: 'Rekayasa Kriptografi',
+      kelompok_keilmuan: 'Kriptografi Terapan',
       file_url: 'https://storage.poltekssn.ac.id/proposals/prop-2026-001.pdf',
       sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/sanitized-prop-2026-001.pdf',
       skor_rata_rata: null,
@@ -224,6 +391,7 @@ async function main() {
       status: 'DISETUJUI',
       ketua_id: taruna.id,
       prodi: 'Rekayasa Kriptografi',
+      kelompok_keilmuan: 'Hardware Security & Embedded Systems',
       file_url: 'https://storage.poltekssn.ac.id/laporan/lap-2025-089.pdf',
       sanitized_file_url: 'https://storage.poltekssn.ac.id/laporan/sanitized-lap-2025-089.pdf',
       skor_rata_rata: 85.5,
@@ -274,6 +442,7 @@ async function main() {
       status: 'MENUNGGU_VALIDASI_PRODI',
       ketua_id: taruna.id,
       prodi: 'Rekayasa Kriptografi',
+      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
       file_url: 'https://storage.poltekssn.ac.id/proposals/prop-scada.pdf',
       sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/prop-scada.pdf',
       skor_rata_rata: null,
@@ -303,6 +472,7 @@ async function main() {
       status: 'REVISI',
       ketua_id: taruna.id,
       prodi: 'Rekayasa Kriptografi',
+      kelompok_keilmuan: 'Forensik Digital & Analisis Malware',
       file_url: 'https://storage.poltekssn.ac.id/proposals/prop-smartcontract.pdf',
       sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/prop-smartcontract.pdf',
       skor_rata_rata: 54.5,
@@ -350,6 +520,7 @@ async function main() {
       status: 'MENUNGGU_REGISTRASI_PPM',
       ketua_id: dosenMultiPeran.id,
       prodi: 'Rekayasa Kriptografi',
+      kelompok_keilmuan: 'Kriptografi Terapan',
       file_url: 'https://storage.poltekssn.ac.id/proposals/prop-esp32.pdf',
       sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/prop-esp32.pdf',
       skor_rata_rata: null,
@@ -359,6 +530,35 @@ async function main() {
           {
             user_id: taruna.id,
             peran_tim: 'Anggota Taruna',
+          },
+        ],
+      },
+    },
+  });
+
+  // 12b. Dummy Proposal 6: Lintas Prodi (Rekayasa Keamanan Siber) untuk Pengujian Scope Kaprodi 403
+  await prisma.proposal.upsert({
+    where: { no_agenda: 'AGD-2026-006' },
+    update: {},
+    create: {
+      no_agenda: 'AGD-2026-006',
+      no_registrasi: null,
+      judul: 'Otomatisasi Threat Hunting Berbasis eBPF pada Infrastruktur Cloud Pemerintah',
+      skema: 'PKM-RE',
+      tahap: 'PROPOSAL',
+      status: 'MENUNGGU_VALIDASI_PRODI',
+      ketua_id: tarunaRks.id,
+      prodi: 'Rekayasa Keamanan Siber',
+      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
+      file_url: 'https://storage.poltekssn.ac.id/proposals/prop-ebpf-rks.pdf',
+      sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/prop-ebpf-rks.pdf',
+      skor_rata_rata: null,
+      is_bypass: false,
+      members: {
+        create: [
+          {
+            user_id: kaprodiRks.id,
+            peran_tim: 'Dosen Pembimbing',
           },
         ],
       },

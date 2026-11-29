@@ -1,39 +1,31 @@
 import { Suspense } from 'react';
+import { redirect } from 'next/navigation';
 import { getCurrentSession } from '@/lib/auth/session';
-import MainPortalClient from '@/components/portal/MainPortalClient';
-import type { PortalUserDto } from '@/components/portal/portalData';
+import GatewayLanding from '@/components/portal/GatewayLanding';
 
-async function PortalSessionLoader() {
+async function PortalGatewayGuard() {
   const session = await getCurrentSession();
 
-  const initialUser: PortalUserDto | null = session
-    ? {
-        id: session.user.id,
-        nip_npm: session.user.nip_npm,
-        nama_lengkap: session.user.nama_lengkap,
-        gelar: session.user.gelar,
-        prodi: session.user.prodi,
-        roles: session.user.roles.map((r: any) => r.role || r),
-        active_role: session.active_role,
-      }
-    : null;
+  if (session) {
+    redirect('/dashboard');
+  }
 
-  return <MainPortalClient initialUser={initialUser} />;
+  return <GatewayLanding />;
 }
 
 export default function HomePage() {
   return (
     <Suspense
       fallback={
-        <div className="w-full min-h-screen bg-[#F8FAFC] flex items-center justify-center">
-          <div className="px-4 py-2.5 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-medium inline-flex items-center gap-2.5 shadow-xs">
-            <span className="w-3.5 h-3.5 border-2 border-[#0F172A] border-t-transparent rounded-full animate-spin" />
-            <span>Memuat Portal SIM-PKM Poltek SSN...</span>
+        <div className="min-h-dvh w-full bg-[#F7F9FC] flex items-center justify-center">
+          <div className="px-4 py-2 rounded-xl bg-white border border-[#E2E8F0] text-[#0F172A] text-xs font-medium inline-flex items-center gap-2.5">
+            <span className="w-3.5 h-3.5 border-2 border-[#0B1628] border-t-transparent rounded-full animate-spin" />
+            <span>Memuat Gerbang SIM-PKM...</span>
           </div>
         </div>
       }
     >
-      <PortalSessionLoader />
+      <PortalGatewayGuard />
     </Suspense>
   );
 }
