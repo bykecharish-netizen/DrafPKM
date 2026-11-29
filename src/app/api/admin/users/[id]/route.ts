@@ -99,45 +99,57 @@ export async function PATCH(
 
     previousRoles = existing.roles.map((r) => r.role);
 
-    updatedUser = await prisma.$transaction(async (tx) => {
-      if (uniqueRoles) {
-        await tx.userRole.deleteMany({ where: { user_id: id } });
-        await tx.userRole.createMany({
-          data: uniqueRoles.map((r) => ({ user_id: id, role: r })),
-        });
-      }
+    const updateData = {
+      ...(payload.verification_status !== undefined
+        ? { verification_status: payload.verification_status }
+        : {}),
+      ...(payload.availability_status !== undefined
+        ? { availability_status: payload.availability_status }
+        : {}),
+      ...(cleanKelompok !== undefined ? { kelompok_keilmuan: cleanKelompok } : {}),
+      ...(cleanJabatan !== undefined ? { jabatan: cleanJabatan } : {}),
+      ...(cleanProdi !== undefined ? { prodi: cleanProdi } : {}),
+      ...(payload.is_active !== undefined ? { is_active: payload.is_active } : {}),
+    };
 
-      return tx.user.update({
+    const userSelect = {
+      id: true,
+      nip_npm: true,
+      email: true,
+      nama_lengkap: true,
+      gelar: true,
+      jabatan: true,
+      prodi: true,
+      kelompok_keilmuan: true,
+      is_active: true,
+      verification_status: true,
+      availability_status: true,
+      roles: { select: { role: true } },
+    };
+
+    if (uniqueRoles) {
+      // Gunakan batch transaction array (100% aman di PgBouncer transaction pooler Supabase)
+      const [, , updated] = await prisma.$transaction([
+        prisma.userRole.deleteMany({ where: { user_id: id } }),
+        prisma.userRole.createMany({
+          data: uniqueRoles.map((r) => ({ user_id: id, role: r })),
+        }),
+        prisma.user.update({
+          where: { id },
+          data: updateData,
+          select: userSelect,
+        }),
+      ]);
+      updatedUser = updated;
+    } else {
+      updatedUser = await prisma.user.update({
         where: { id },
-        data: {
-          ...(payload.verification_status !== undefined
-            ? { verification_status: payload.verification_status }
-            : {}),
-          ...(payload.availability_status !== undefined
-            ? { availability_status: payload.availability_status }
-            : {}),
-          ...(cleanKelompok !== undefined ? { kelompok_keilmuan: cleanKelompok } : {}),
-          ...(cleanJabatan !== undefined ? { jabatan: cleanJabatan } : {}),
-          ...(cleanProdi !== undefined ? { prodi: cleanProdi } : {}),
-          ...(payload.is_active !== undefined ? { is_active: payload.is_active } : {}),
-        },
-        select: {
-          id: true,
-          nip_npm: true,
-          email: true,
-          nama_lengkap: true,
-          gelar: true,
-          jabatan: true,
-          prodi: true,
-          kelompok_keilmuan: true,
-          is_active: true,
-          verification_status: true,
-          availability_status: true,
-          roles: { select: { role: true } },
-        },
+        data: updateData,
+        select: userSelect,
       });
-    });
-  } catch {
+    }
+  } catch (dbErr) {
+    console.error('Fallback mockStore pada PATCH /api/admin/users/[id]:', dbErr);
     const mockTarget = mockStore.users.find((u) => u.id === id);
     if (!mockTarget) {
       return NextResponse.json({ error: 'Pengguna tidak ditemukan' }, { status: 404 });

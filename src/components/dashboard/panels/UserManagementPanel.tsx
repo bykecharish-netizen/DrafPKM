@@ -96,6 +96,17 @@ export default function UserManagementPanel({ onNotify }: UserManagementPanelPro
     };
   }, [statusFilter]);
 
+  const parseApiResponse = async (res: Response) => {
+    const rawText = await res.text();
+    try {
+      return rawText ? JSON.parse(rawText) : {};
+    } catch {
+      return {
+        error: `Server mengembalikan respons tidak valid (HTTP ${res.status}). Silakan coba lagi atau periksa log server.`,
+      };
+    }
+  };
+
   const handleQuickVerify = async (
     userItem: ManagedUserItem,
     nextStatus: 'VERIFIED' | 'REJECTED'
@@ -106,7 +117,7 @@ export default function UserManagementPanel({ onNotify }: UserManagementPanelPro
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ verification_status: nextStatus }),
       });
-      const data = await res.json();
+      const data = await parseApiResponse(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui status verifikasi');
       onNotify(
         nextStatus === 'VERIFIED'
@@ -152,7 +163,7 @@ export default function UserManagementPanel({ onNotify }: UserManagementPanelPro
           roles: editRoles,
         }),
       });
-      const data = await res.json();
+      const data = await parseApiResponse(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan perubahan akun');
       onNotify(data.message || 'Perubahan akun & peran berhasil disimpan.');
       setEditingUser(null);

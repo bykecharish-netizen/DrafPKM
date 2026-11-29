@@ -1,31 +1,134 @@
-import DOMPurify from 'isomorphic-dompurify';
+/**
+ * Modul Sanitasi Anti-XSS & Validasi URL Aman (OWASP ASVS Level 1 - Kontrol 1.2.1, 1.2.2, 1.3.1)
+ *
+ * Implementasi murni TypeScript tanpa ketergantungan jsdom/isomorphic-dompurify pada runtime server
+ * agar 100% kompatibel dan bebas crash (FUNCTION_INVOCATION_FAILED) pada lingkungan Vercel Serverless.
+ */
+
+const ALLOWED_HTML_TAGS = new Set([
+  'b',
+  'i',
+  'em',
+  'strong',
+  'a',
+  'p',
+  'br',
+  'ul',
+  'ol',
+  'li',
+  'blockquote',
+  'code',
+  'pre',
+  'span',
+]);
+
+const ALLOWED_HTML_ATTRS = new Set(['href', 'title', 'target', 'rel', 'class']);
+
+const DANGEROUS_BLOCK_PATTERN =
+  /<\s*(script|style|iframe|object|embed|svg|math|template|noscript)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
+
+const DANGEROUS_SINGLE_PATTERN =
+  /<\s*(script|style|iframe|object|embed|svg|math|template|noscript)\b[^>]*\/?>/gi;
+
+function stripDangerousBlocks(input: string): string {
+  let result = input.replace(/<!--[\s\S]*?-->/g, '');
+  let previous = '';
+  // Iterasi untuk mencegah bypass bersarang (mis. <scr<script>ipt>)
+  while (result !== previous) {
+    previous = result;
+    result = result
+      .replace(DANGEROUS_BLOCK_PATTERN, '')
+      .replace(DANGEROUS_SINGLE_PATTERN, '');
+  }
+  return result;
+}
+
+function escapeAttrValue(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function isSafeHref(href: string): boolean {
+  const cleaned = href.replace(/[\u0000-\u0020]+/g, '').trim().toLowerCase();
+  if (!cleaned) return false;
+  if (
+    cleaned.startsWith('javascript:') ||
+    cleaned.startsWith('vbscript:') ||
+    cleaned.startsWith('data:') ||
+    cleaned.startsWith('file:')
+  ) {
+    return false;
+  }
+  return (
+    cleaned.startsWith('https://') ||
+    cleaned.startsWith('http://') ||
+    cleaned.startsWith('mailto:') ||
+    cleaned.startsWith('/') ||
+    cleaned.startsWith('#')
+  );
+}
+
+function sanitizeTagAttributes(rawAttrs: string): string {
+  if (!rawAttrs || !rawAttrs.trim()) return '';
+  const safeParts: string[] = [];
+
+  rawAttrs.replace(
+    /([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+    (_full, rawName: string, dq?: string, sq?: string, uq?: string) => {
+      const attrName = rawName.toLowerCase();
+      // Tolak semua event handler (on*) dan atribut data-*
+      if (attrName.startsWith('on') || attrName.startsWith('data-')) {
+        return '';
+      }
+      if (!ALLOWED_HTML_ATTRS.has(attrName)) {
+        return '';
+      }
+      const rawVal = (dq ?? sq ?? uq ?? '').trim();
+      if (attrName === 'href' && !isSafeHref(rawVal)) {
+        return '';
+      }
+      if (attrName === 'target' && !['_blank', '_self'].includes(rawVal)) {
+        return '';
+      }
+      safeParts.push(`${attrName}="${escapeAttrValue(rawVal)}"`);
+      return '';
+    }
+  );
+
+  return safeParts.length > 0 ? ` ${safeParts.join(' ')}` : '';
+}
 
 /**
- * Sanitasi HTML menggunakan DOMPurify untuk konten kaya teks (misal: Catatan Telaah Reviewer).
+ * Sanitasi HTML berbasis allowlist ketat untuk konten kaya teks (misal: Catatan Telaah Reviewer).
  * Membuang tag berbahaya seperti <script>, <iframe>, <object>, <embed>, serta atribut on* (onerror, onload).
  */
 export function sanitizeHtml(dirty: string | null | undefined): string {
   if (!dirty || typeof dirty !== 'string') return '';
-  return DOMPurify.sanitize(dirty, {
-    ALLOWED_TAGS: [
-      'b',
-      'i',
-      'em',
-      'strong',
-      'a',
-      'p',
-      'br',
-      'ul',
-      'ol',
-      'li',
-      'blockquote',
-      'code',
-      'pre',
-      'span',
-    ],
-    ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class'],
-    ALLOW_DATA_ATTR: false,
-  }).trim();
+
+  const withoutDangerous = stripDangerousBlocks(dirty);
+
+  const sanitized = withoutDangerous.replace(
+    /<\s*(\/?)\s*([a-zA-Z0-9]+)([^>]*)>/g,
+    (_match, slash: string, rawTag: string, rawAttrs: string) => {
+      const tag = rawTag.toLowerCase();
+      if (!ALLOWED_HTML_TAGS.has(tag)) {
+        return '';
+      }
+      if (slash === '/') {
+        return tag === 'br' ? '' : `</${tag}>`;
+      }
+      if (tag === 'br') {
+        return '<br>';
+      }
+      const cleanAttrs = sanitizeTagAttributes(rawAttrs);
+      return `<${tag}${cleanAttrs}>`;
+    }
+  );
+
+  return sanitized.trim();
 }
 
 /**
@@ -34,13 +137,16 @@ export function sanitizeHtml(dirty: string | null | undefined): string {
  */
 export function sanitizePlainText(dirty: string | null | undefined): string {
   if (!dirty || typeof dirty !== 'string') return '';
-  // 1. Bersihkan via DOMPurify tanpa mengizinkan tag apa pun
-  const cleaned = DOMPurify.sanitize(dirty, {
-    ALLOWED_TAGS: [],
-    ALLOWED_ATTR: [],
-  });
-  // 2. Bersihkan karakter kontrol CRLF yang berpotensi log/header injection
-  return cleaned.replace(/[\r\n\t]/g, ' ').trim();
+
+  const withoutDangerous = stripDangerousBlocks(dirty);
+  // Hapus seluruh tag HTML tersisa serta karakter kontrol CRLF/tab
+  const stripped = withoutDangerous
+    .replace(/<[^>]*>/g, '')
+    .replace(/[<>]/g, '')
+    .replace(/[\r\n\t]/g, ' ')
+    .trim();
+
+  return stripped;
 }
 
 /**
