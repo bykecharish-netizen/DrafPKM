@@ -95,8 +95,7 @@ export async function saveProposalFile(
   validatePdfFile(fileBuffer, originalName, mimeType);
 
   const fileExt = path.extname(originalName).toLowerCase() || '.pdf';
-  const randomSuffix = crypto.randomBytes(12).toString('hex');
-  const safeFileName = `doc-${Date.now()}-${randomSuffix}${fileExt}`;
+  const safeFileName = `doc-${crypto.randomUUID()}${fileExt}`;
 
   const baseDir =
     process.env.VERCEL === '1'

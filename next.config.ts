@@ -66,6 +66,23 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/uploads/:path*",
+        headers: [
+          {
+            key: "Content-Disposition",
+            value: "attachment",
+          },
+          {
+            key: "X-Content-Type-Options",
+            value: "nosniff",
+          },
+          {
+            key: "Cache-Control",
+            value: "private, no-store",
+          },
+        ],
+      },
+      {
         source: "/:path*",
         headers: [
           {
@@ -80,6 +97,14 @@ const nextConfig: NextConfig = {
             key: "Referrer-Policy",
             value: "strict-origin-when-cross-origin",
           },
+          ...(process.env.NODE_ENV === "production"
+            ? [
+                {
+                  key: "Strict-Transport-Security",
+                  value: "max-age=31536000; includeSubDomains",
+                },
+              ]
+            : []),
         ],
       },
     ];

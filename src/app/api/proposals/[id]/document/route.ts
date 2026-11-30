@@ -1,3 +1,6 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { mockStore } from '@/lib/db/mockStore';
@@ -115,21 +118,57 @@ export async function GET(
 
   const { searchParams } = new URL(request.url);
   const shouldRedirect = searchParams.get('redirect') === 'true';
+  const shouldDownload = searchParams.get('download') === 'true';
+
+  // Unduhan biner aman dengan header Content-Disposition: attachment & X-Content-Type-Options: nosniff (V5 Level 1)
+  if (shouldDownload && effectiveFileUrl && effectiveFileUrl.startsWith('/uploads/')) {
+    const cleanFileName = path.basename(effectiveFileUrl);
+    const subFolder = effectiveFileUrl.includes('/revisions/') ? 'revisions' : 'proposals';
+    const candidatePaths = [
+      path.join(os.tmpdir(), 'sim-pkm-uploads', subFolder, cleanFileName),
+      path.join(process.cwd(), 'public', 'uploads', subFolder, cleanFileName),
+    ];
+
+    for (const candidate of candidatePaths) {
+      if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
+        const buffer = await fs.promises.readFile(/*turbopackIgnore: true*/ candidate);
+        const safeDownloadName = `proposal-${proposal.id.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
+        return new NextResponse(buffer, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `attachment; filename="${safeDownloadName}"`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+          },
+        });
+      }
+    }
+  }
 
   if (shouldRedirect && effectiveFileUrl) {
     return NextResponse.redirect(new URL(effectiveFileUrl, request.url));
   }
 
-  return NextResponse.json({
-    success: true,
-    proposal_id: proposal.id,
-    judul: proposal.judul,
-    tahap: proposal.tahap,
-    is_blind_review: isBlindReview,
-    document_url: effectiveFileUrl,
-    signed_token: signedToken,
-    access_notice: isBlindReview
-      ? 'Dokumen ini disajikan dalam mode Double-Blind Review (FO-016/FO-019). Seluruh metadata identitas pengusul telah dibersihkan.'
-      : 'Dokumen disajikan dalam mode identitas terbuka (Tahap Laporan FO-023/FO-018).',
-  });
+  return NextResponse.json(
+    {
+      success: true,
+      proposal_id: proposal.id,
+      judul: proposal.judul,
+      tahap: proposal.tahap,
+      is_blind_review: isBlindReview,
+      document_url: effectiveFileUrl,
+      download_url: `/api/proposals/${proposal.id}/document?download=true`,
+      signed_token: signedToken,
+      access_notice: isBlindReview
+        ? 'Dokumen ini disajikan dalam mode Double-Blind Review (FO-016/FO-019). Seluruh metadata identitas pengusul telah dibersihkan.'
+        : 'Dokumen disajikan dalam mode identitas terbuka (Tahap Laporan FO-023/FO-018).',
+    },
+    {
+      headers: {
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+      },
+    }
+  );
 }

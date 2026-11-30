@@ -7,6 +7,8 @@ export const ALLOWED_ROLES = [
   'REVIEWER',
   'DIREKTUR',
   'ADMIN',
+  'STAF_PPM',
+  'SEKRETARIS_PPM',
 ] as const;
 
 export type AllowedRole = (typeof ALLOWED_ROLES)[number];

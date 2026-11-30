@@ -3,7 +3,12 @@ import { prisma } from '@/lib/db/prisma';
 import { mockStore } from '@/lib/db/mockStore';
 import { verifyPassword } from '@/lib/auth/password';
 import { checkRateLimit, recordFailedAttempt, resetRateLimit } from '@/lib/auth/rate-limit';
-import { createSession, setSessionCookie } from '@/lib/auth/session';
+import {
+  createSession,
+  getSessionCookieName,
+  getSessionCookieOptions,
+  setSessionCookie,
+} from '@/lib/auth/session';
 import { extractClientIp, logAuditEvent, sanitizeLogInput } from '@/lib/security/audit';
 import { loginSchema } from '@/lib/validation/authSchemas';
 
@@ -268,13 +273,7 @@ export async function POST(request: NextRequest) {
     { status: 200 }
   );
 
-  response.cookies.set('session_token', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 30 * 60,
-  });
+  response.cookies.set(getSessionCookieName(), token, getSessionCookieOptions());
 
   response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
 

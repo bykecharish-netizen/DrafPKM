@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentSession } from '@/lib/auth/session';
+import {
+  SESSION_COOKIE_NAME,
+  extractSessionTokenFromRequest,
+  getCurrentSession,
+  getSessionCookieName,
+  getSessionCookieOptions,
+} from '@/lib/auth/session';
 
 export async function GET(request: NextRequest) {
-  let tokenFromReq: string | undefined;
-  const cookieHeader = request?.headers?.get('cookie');
-  if (cookieHeader) {
-    const match = cookieHeader.match(/(?:^|;\s*)session_token=([^;]+)/);
-    if (match) tokenFromReq = match[1];
-  }
+  const tokenFromReq = extractSessionTokenFromRequest(request);
 
   const session = await getCurrentSession(tokenFromReq);
 
@@ -16,13 +17,10 @@ export async function GET(request: NextRequest) {
       { error: 'Tidak terautentikasi atau sesi telah kedaluwarsa' },
       { status: 401 }
     );
-    errorRes.cookies.set('session_token', '', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 0,
-    });
+    errorRes.cookies.set(getSessionCookieName(), '', getSessionCookieOptions(0));
+    if (getSessionCookieName() !== SESSION_COOKIE_NAME) {
+      errorRes.cookies.set(SESSION_COOKIE_NAME, '', getSessionCookieOptions(0));
+    }
     errorRes.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     return errorRes;
   }

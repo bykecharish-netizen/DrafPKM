@@ -58,6 +58,27 @@ export async function POST(
     );
   }
 
+  // 2b. Kunci Urutan Alur (Kontrol 2.3.1 - No Skipping Steps):
+  // Penetapan pendanaan reguler tidak boleh melompati validasi prodi (DRAFT / MENUNGGU_VALIDASI_PRODI).
+  if (['DRAFT', 'MENUNGGU_VALIDASI_PRODI'].includes(proposal.status)) {
+    await logAuditEvent({
+      actor_id: user.id,
+      active_role: Role.DIREKTUR,
+      ip_address: clientIp,
+      action_type: 'WORKFLOW_STEP_SKIP_BLOCKED',
+      target_id: proposal.id,
+      status_code: 409,
+      details: `Percobaan penetapan pendanaan reguler ditolak pada status '${proposal.status}'. Gunakan mekanisme /api/proposals/bypass-assign dengan alasan kebijakan tertulis jika penugasan strategis.`,
+    });
+
+    return NextResponse.json(
+      {
+        error: `Urutan alur tidak valid: Usulan berstatus '${proposal.status}' belum melewati validasi Program Studi. Gunakan penugasan strategis (Bypass) dengan alasan tertulis jika diperlukan.`,
+      },
+      { status: 409 }
+    );
+  }
+
   try {
     const rawBody = await request.json();
     const { password, catatan = '' } = rawBody;

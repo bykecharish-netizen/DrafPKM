@@ -5,8 +5,51 @@ import { mockStore } from '@/lib/db/mockStore';
 import type { Session, User, UserRole } from '@prisma/client';
 
 export const SESSION_COOKIE_NAME = 'session_token';
+export const SECURE_SESSION_COOKIE_NAME = '__Secure-session_token';
 export const IDLE_TIMEOUT_MINUTES = 30;
 export const IDLE_TIMEOUT_MS = IDLE_TIMEOUT_MINUTES * 60 * 1000; // 30 menit (1.800.000 ms)
+
+/**
+ * Mengembalikan nama cookie sesi aktif (Kontrol 3.3.1):
+ * - Production (HTTPS): '__Secure-session_token' (wajib disertai Secure & Path=/)
+ * - Development / Localhost (HTTP): 'session_token' agar pengujian lokal tetap bekerja
+ */
+export function getSessionCookieName(): string {
+  return process.env.NODE_ENV === 'production'
+    ? SECURE_SESSION_COOKIE_NAME
+    : SESSION_COOKIE_NAME;
+}
+
+/**
+ * Konfigurasi standar atribut keamanan cookie sesi (OWASP ASVS 3.3.1)
+ */
+export function getSessionCookieOptions(maxAgeSeconds = IDLE_TIMEOUT_MINUTES * 60) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: maxAgeSeconds,
+  };
+}
+
+/**
+ * Mengekstrak token sesi dari header Cookie request (mendukung __Secure-session_token maupun session_token)
+ */
+export function extractSessionTokenFromRequest(
+  request?: { headers?: { get(name: string): string | null } } | null
+): string | undefined {
+  const cookieHeader = request?.headers?.get('cookie');
+  if (!cookieHeader) return undefined;
+
+  const secureMatch = cookieHeader.match(/(?:^|;\s*)__Secure-session_token=([^;]+)/);
+  if (secureMatch) return secureMatch[1];
+
+  const stdMatch = cookieHeader.match(/(?:^|;\s*)session_token=([^;]+)/);
+  if (stdMatch) return stdMatch[1];
+
+  return undefined;
+}
 
 export type SessionWithUser = Session & {
   user: User & {
@@ -221,36 +264,27 @@ export async function invalidateUserSessions(userId: string): Promise<number> {
 }
 
 /**
- * Menanamkan token sesi ke cookie HTTP dengan konfigurasi keamanan OWASP ASVS
+ * Menanamkan token sesi ke cookie HTTP dengan konfigurasi keamanan OWASP ASVS (Kontrol 3.3.1)
  */
 export async function setSessionCookie(token: string): Promise<void> {
   try {
     const cookieStore = await cookies();
-    cookieStore.set(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: IDLE_TIMEOUT_MINUTES * 60, // 30 menit dalam detik
-    });
+    cookieStore.set(getSessionCookieName(), token, getSessionCookieOptions());
   } catch {
     // Abaikan jika dipanggil di luar request context
   }
 }
 
 /**
- * Menghapus cookie sesi dari peramban
+ * Menghapus cookie sesi dari peramban (baik __Secure-session_token maupun session_token)
  */
 export async function clearSessionCookie(): Promise<void> {
   try {
     const cookieStore = await cookies();
-    cookieStore.set(SESSION_COOKIE_NAME, '', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 0,
-    });
+    cookieStore.set(getSessionCookieName(), '', getSessionCookieOptions(0));
+    if (getSessionCookieName() !== SESSION_COOKIE_NAME) {
+      cookieStore.set(SESSION_COOKIE_NAME, '', getSessionCookieOptions(0));
+    }
   } catch {
     // Abaikan jika dipanggil di luar request context
   }
@@ -265,8 +299,9 @@ export async function getCurrentSession(providedToken?: string): Promise<Session
   if (!token) {
     try {
       const cookieStore = await cookies();
-      const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME);
-      token = sessionCookie?.value;
+      token =
+        cookieStore.get(SECURE_SESSION_COOKIE_NAME)?.value ||
+        cookieStore.get(SESSION_COOKIE_NAME)?.value;
     } catch {
       // Abaikan jika dipanggil di luar request context
     }

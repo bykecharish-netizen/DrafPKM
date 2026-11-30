@@ -1,18 +1,48 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 /**
- * [Kontrol 2.3.1 - No Skipping Steps]
- * Proxy Gerbang Pertama Sisi Server (Next.js 16 Server Boundary Guard)
- * Memastikan alur navigasi terkunci rapat:
- * 1. Halaman /dashboard wajib memiliki cookie session_token; pengguna yang belum masuk
- *    langsung diarahkan ke halaman gerbang utama (/) yang hanya menampilkan tombol Masuk / Daftar.
- * 2. Endpoint API terproteksi (/api/proposals, /api/reviews, /api/users, /api/auth/switch-role)
- *    wajib memiliki cookie session_token.
+ * Membangun daftar putih (allowlist) Origin tepercaya untuk CORS & Anti-CSRF (Kontrol 3.4.2 & 3.5.1-3.5.3).
+ * DILARANG menggunakan wildcard '*' pada endpoint yang membawa cookie sesi atau data sensitif.
+ */
+function getTrustedOrigins(request: NextRequest): Set<string> {
+  const allowed = new Set<string>([request.nextUrl.origin]);
+
+  const envOrigins = [
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : undefined,
+  ];
+
+  for (const raw of envOrigins) {
+    if (!raw) continue;
+    try {
+      allowed.add(new URL(raw).origin);
+    } catch {
+      // Abaikan nilai env URL tidak valid
+    }
+  }
+
+  return allowed;
+}
+
+/**
+ * [Kontrol 2.3.1, 3.3.1, 3.4.2, 3.5.1-3.5.3]
+ * Proxy Gerbang Pertama Sisi Server (Next.js 16 Server Boundary Guard):
+ * 1. Pembatasan CORS allowlist tanpa wildcard '*' untuk seluruh /api/*.
+ * 2. Proteksi Anti-CSRF (validasi Origin, Sec-Fetch-Site, & Content-Type) pada metode mutasi /api/*.
+ * 3. Proteksi halaman /dashboard dan API terproteksi (/api/proposals, /api/reviews, /api/users, /api/admin, /api/auth/switch-role)
+ *    terhadap permintaan tanpa cookie sesi (mendukung __Secure-session_token dan session_token).
  */
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const sessionToken = request.cookies.get('session_token')?.value;
+  const sessionToken =
+    request.cookies.get('__Secure-session_token')?.value ||
+    request.cookies.get('session_token')?.value;
 
   // 1. Proteksi Halaman Dasbor: arahkan pengguna yang belum masuk ke gerbang utama (/)
   if (pathname === '/dashboard' || pathname.startsWith('/dashboard/')) {
@@ -20,25 +50,107 @@ export function proxy(request: NextRequest) {
       const gatewayUrl = new URL('/', request.url);
       return NextResponse.redirect(gatewayUrl);
     }
+    return NextResponse.next();
   }
 
-  // 2. Proteksi Endpoint API Terproteksi (Defense-in-depth sebelum masuk requireRole)
-  const isProtectedApi =
-    pathname.startsWith('/api/proposals') ||
-    pathname.startsWith('/api/reviews') ||
-    pathname.startsWith('/api/users') ||
-    pathname.startsWith('/api/auth/switch-role');
+  // 2. Pengamanan Lapisan HTTP untuk seluruh endpoint /api/* (CORS Allowlist & Anti-CSRF)
+  if (pathname.startsWith('/api/')) {
+    const origin = request.headers.get('origin');
+    const trustedOrigins = getTrustedOrigins(request);
+    const isOriginAllowed = origin ? trustedOrigins.has(origin) : true;
 
-  if (isProtectedApi && !sessionToken) {
-    return NextResponse.json(
-      { error: 'Sesi telah kedaluwarsa atau tidak terautentikasi (401 Unauthorized)' },
-      {
-        status: 401,
-        headers: {
-          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
-        },
+    // 2a. Tolak Origin lintas domain di luar allowlist (Kontrol 3.4.2 & 3.5.1)
+    if (origin && !isOriginAllowed) {
+      return NextResponse.json(
+        { error: 'Akses lintas origin (CORS/CSRF) tidak diizinkan' },
+        {
+          status: 403,
+          headers: {
+            Vary: 'Origin',
+            'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+          },
+        }
+      );
+    }
+
+    // 2b. Tangani Preflight OPTIONS secara eksplisit hanya untuk origin terpercaya
+    if (request.method === 'OPTIONS') {
+      const preflightHeaders: Record<string, string> = {
+        Vary: 'Origin',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With',
+        'Access-Control-Allow-Credentials': 'true',
+      };
+      if (origin && isOriginAllowed) {
+        preflightHeaders['Access-Control-Allow-Origin'] = origin;
       }
-    );
+      return new NextResponse(null, { status: 204, headers: preflightHeaders });
+    }
+
+    // 2c. Anti-CSRF pada metode mutasi (Kontrol 3.5.1, 3.5.2, 3.5.3)
+    if (MUTATING_METHODS.has(request.method)) {
+      const secFetchSite = request.headers.get('sec-fetch-site');
+      if (secFetchSite === 'cross-site') {
+        return NextResponse.json(
+          { error: 'Permintaan lintas situs (CSRF) ditolak' },
+          {
+            status: 403,
+            headers: {
+              'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+            },
+          }
+        );
+      }
+
+      // Tolak simple-request CSRF content-type (form-urlencoded / text/plain)
+      const contentType = (request.headers.get('content-type') || '').toLowerCase();
+      if (
+        contentType &&
+        !contentType.includes('application/json') &&
+        !contentType.includes('multipart/form-data')
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              'Tipe konten tidak didukung. Gunakan application/json atau multipart/form-data.',
+          },
+          {
+            status: 415,
+            headers: {
+              'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+            },
+          }
+        );
+      }
+    }
+
+    // 3. Proteksi Endpoint API Terproteksi (Kontrol 2.3.1 - No Skipping Steps)
+    const isProtectedApi =
+      pathname.startsWith('/api/proposals') ||
+      pathname.startsWith('/api/reviews') ||
+      pathname.startsWith('/api/users') ||
+      pathname.startsWith('/api/admin') ||
+      pathname.startsWith('/api/auth/switch-role');
+
+    if (isProtectedApi && !sessionToken) {
+      return NextResponse.json(
+        { error: 'Sesi telah kedaluwarsa atau tidak terautentikasi (401 Unauthorized)' },
+        {
+          status: 401,
+          headers: {
+            'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+          },
+        }
+      );
+    }
+
+    const response = NextResponse.next();
+    if (origin && isOriginAllowed) {
+      response.headers.set('Access-Control-Allow-Origin', origin);
+      response.headers.set('Access-Control-Allow-Credentials', 'true');
+      response.headers.set('Vary', 'Origin');
+    }
+    return response;
   }
 
   return NextResponse.next();
@@ -48,11 +160,6 @@ export const config = {
   matcher: [
     '/dashboard',
     '/dashboard/:path*',
-    '/api/proposals',
-    '/api/proposals/:path*',
-    '/api/reviews/:path*',
-    '/api/users',
-    '/api/users/:path*',
-    '/api/auth/switch-role',
+    '/api/:path*',
   ],
 };

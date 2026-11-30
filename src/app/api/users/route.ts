@@ -1,16 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { mockStore } from '@/lib/db/mockStore';
-import { getCurrentSession } from '@/lib/auth/session';
+import { extractSessionTokenFromRequest, getCurrentSession } from '@/lib/auth/session';
 import { Role } from '@prisma/client';
 
 export async function GET(request: NextRequest) {
-  let tokenFromReq: string | undefined;
-  const cookieHeader = request.headers.get('cookie');
-  if (cookieHeader) {
-    const match = cookieHeader.match(/(?:^|;\s*)session_token=([^;]+)/);
-    if (match) tokenFromReq = match[1];
-  }
+  const tokenFromReq = extractSessionTokenFromRequest(request);
 
   const session = await getCurrentSession(tokenFromReq);
   if (!session) {

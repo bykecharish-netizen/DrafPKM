@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
-import { getCurrentSession, SessionWithUser } from '@/lib/auth/session';
+import {
+  extractSessionTokenFromRequest,
+  getCurrentSession,
+  SessionWithUser,
+} from '@/lib/auth/session';
 import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 
 export interface RoleAuthSuccess {
@@ -34,13 +38,8 @@ export async function requireRole(
 ): Promise<RoleAuthResult> {
   const clientIp = extractClientIp(request);
 
-  // Ekstrak token dari header cookie request jika ada
-  let tokenFromReq: string | undefined;
-  const cookieHeader = request.headers.get('cookie');
-  if (cookieHeader) {
-    const match = cookieHeader.match(/(?:^|;\s*)session_token=([^;]+)/);
-    if (match) tokenFromReq = match[1];
-  }
+  // Ekstrak token dari header cookie request (__Secure-session_token atau session_token)
+  const tokenFromReq = extractSessionTokenFromRequest(request);
 
   // 1. Validasi Autentikasi Sesi (Default Deny)
   const session = await getCurrentSession(tokenFromReq);

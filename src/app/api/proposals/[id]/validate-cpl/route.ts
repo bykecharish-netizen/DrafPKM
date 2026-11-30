@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db/prisma';
 import { mockStore } from '@/lib/db/mockStore';
 import { requireRole } from '@/lib/rbac/requireRole';
 import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
+import { assertNoConflictOfInterest } from '@/lib/rbac/coiGuard';
 import { verifyPassword } from '@/lib/auth/password';
 import { logAuditEvent } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
@@ -72,6 +73,41 @@ export async function POST(
     return NextResponse.json(
       { error: 'Akses ditolak: Anda hanya dapat memvalidasi usulan dari program studi Anda sendiri.' },
       { status: 403 }
+    );
+  }
+
+  // 3b. Pencegahan Konflik Kepentingan Kaprodi (OWASP ASVS V8):
+  // Kaprodi dilarang memvalidasi CPL pada usulan di mana ia tercatat sebagai Ketua/Anggota/Pembimbing.
+  const coiCheck = await assertNoConflictOfInterest(proposal.id, user.id, user.id, clientIp);
+  if (coiCheck.hasConflict) {
+    return NextResponse.json(
+      {
+        error:
+          'Akses ditolak: Kaprodi tidak dapat memvalidasi CPL pada usulan yang mencantumkan dirinya dalam tim pengusul (Konflik Kepentingan).',
+        details: coiCheck.reason,
+      },
+      { status: 403 }
+    );
+  }
+
+  // 3c. Kunci Urutan Alur (Kontrol 2.3.1 - No Skipping Steps):
+  // Validasi CPL hanya sah untuk berkas berstatus MENUNGGU_VALIDASI_PRODI.
+  if (proposal.status !== 'MENUNGGU_VALIDASI_PRODI') {
+    await logAuditEvent({
+      actor_id: user.id,
+      active_role: Role.KAPRODI,
+      ip_address: clientIp,
+      action_type: 'WORKFLOW_STEP_SKIP_BLOCKED',
+      target_id: proposal.id,
+      status_code: 409,
+      details: `Validasi CPL ditolak karena status proposal saat ini '${proposal.status}' (harus 'MENUNGGU_VALIDASI_PRODI').`,
+    });
+
+    return NextResponse.json(
+      {
+        error: `Urutan alur tidak valid: Validasi CPL hanya dapat dilakukan pada berkas berstatus MENUNGGU_VALIDASI_PRODI (status saat ini: ${proposal.status}).`,
+      },
+      { status: 409 }
     );
   }
 

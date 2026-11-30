@@ -2,8 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import {
   SESSION_COOKIE_NAME,
+  SECURE_SESSION_COOKIE_NAME,
   destroySession,
   clearSessionCookie,
+  extractSessionTokenFromRequest,
+  getSessionCookieName,
+  getSessionCookieOptions,
   validateSession,
 } from '@/lib/auth/session';
 import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
@@ -14,17 +18,15 @@ export async function POST(request: NextRequest) {
 
   try {
     const cookieStore = await cookies();
-    sessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    sessionToken =
+      cookieStore.get(SECURE_SESSION_COOKIE_NAME)?.value ||
+      cookieStore.get(SESSION_COOKIE_NAME)?.value;
   } catch {
     // Dipanggil di luar request context
   }
 
   if (!sessionToken) {
-    const cookieHeader = request.headers.get('cookie');
-    if (cookieHeader) {
-      const match = cookieHeader.match(/(?:^|;\s*)session_token=([^;]+)/);
-      if (match) sessionToken = match[1];
-    }
+    sessionToken = extractSessionTokenFromRequest(request);
   }
 
   if (sessionToken) {
@@ -56,13 +58,10 @@ export async function POST(request: NextRequest) {
     { status: 200 }
   );
 
-  response.cookies.set('session_token', '', {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-  });
+  response.cookies.set(getSessionCookieName(), '', getSessionCookieOptions(0));
+  if (getSessionCookieName() !== SESSION_COOKIE_NAME) {
+    response.cookies.set(SESSION_COOKIE_NAME, '', getSessionCookieOptions(0));
+  }
 
   response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
 

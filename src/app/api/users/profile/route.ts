@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db/prisma';
 import { mockStore } from '@/lib/db/mockStore';
-import { getCurrentSession } from '@/lib/auth/session';
+import { extractSessionTokenFromRequest, getCurrentSession } from '@/lib/auth/session';
 import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 
 /**
@@ -24,12 +24,7 @@ const updateProfileSchema = z
   .strict();
 
 export async function GET(request: NextRequest) {
-  let tokenFromReq: string | undefined;
-  const cookieHeader = request.headers?.get('cookie');
-  if (cookieHeader) {
-    const match = cookieHeader.match(/(?:^|;\s*)session_token=([^;]+)/);
-    if (match) tokenFromReq = match[1];
-  }
+  const tokenFromReq = extractSessionTokenFromRequest(request);
 
   const session = await getCurrentSession(tokenFromReq);
   if (!session) {
@@ -80,12 +75,7 @@ export async function PATCH(request: NextRequest) {
   const clientIp = extractClientIp(request);
 
   // 1. Verifikasi Sesi
-  let tokenFromReq: string | undefined;
-  const cookieHeader = request.headers.get('cookie');
-  if (cookieHeader) {
-    const match = cookieHeader.match(/(?:^|;\s*)session_token=([^;]+)/);
-    if (match) tokenFromReq = match[1];
-  }
+  const tokenFromReq = extractSessionTokenFromRequest(request);
 
   const session = await getCurrentSession(tokenFromReq);
   if (!session) {
