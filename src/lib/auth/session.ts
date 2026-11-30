@@ -124,16 +124,32 @@ export async function validateSession(rawToken: string): Promise<SessionWithUser
   const now = new Date();
 
   try {
-    const session = await prisma.session.findUnique({
-      where: { token_hash },
-      include: {
-        user: {
-          include: {
-            roles: true,
+    let session = null;
+    try {
+      session = await prisma.session.findUnique({
+        where: { token_hash },
+        include: {
+          user: {
+            include: {
+              roles: true,
+            },
           },
         },
-      },
-    });
+      });
+    } catch {
+      // Retry sekali jika terjadi gangguan sesaat PgBouncer/pool koneksi serverless
+      await new Promise((r) => setTimeout(r, 80));
+      session = await prisma.session.findUnique({
+        where: { token_hash },
+        include: {
+          user: {
+            include: {
+              roles: true,
+            },
+          },
+        },
+      });
+    }
 
     if (session) {
       // 1. Pemutusan sesi seketika jika akun dinonaktifkan, belum terverifikasi, atau peran aktif dicabut
@@ -161,24 +177,26 @@ export async function validateSession(rawToken: string): Promise<SessionWithUser
         return null;
       }
 
-      // 3. Perbarui last_activity_at & expires_at (sliding window)
+      // 3. Perbarui last_activity_at & expires_at (sliding window) secara terisolasi & aman terhadap PgBouncer
+      // Tidak memakai nested include agar tidak memicu konflik prepared statement, dan tidak menggugurkan sesi sah
       const newExpiresAt = new Date(now.getTime() + IDLE_TIMEOUT_MS);
-      const updatedSession = await prisma.session.update({
-        where: { id: session.id },
-        data: {
-          last_activity_at: now,
-          expires_at: newExpiresAt,
-        },
-        include: {
-          user: {
-            include: {
-              roles: true,
+      if (now.getTime() - session.last_activity_at.getTime() > 10_000) {
+        await prisma.session
+          .update({
+            where: { id: session.id },
+            data: {
+              last_activity_at: now,
+              expires_at: newExpiresAt,
             },
-          },
-        },
-      });
+          })
+          .catch(() => null);
+      }
 
-      return updatedSession;
+      return {
+        ...session,
+        last_activity_at: now,
+        expires_at: newExpiresAt,
+      };
     }
   } catch (err) {
     // Database tidak dapat dijangkau, gunakan mock store
