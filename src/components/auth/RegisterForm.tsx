@@ -51,7 +51,7 @@ export default function RegisterForm() {
     }
 
     if (password !== confirmPassword) {
-      setErrorMessage('Konfirmasi kata sandi tidak cocok.');
+      setErrorMessage('Konfirmasi kata sandi tidak sesuai.');
       return;
     }
 
@@ -141,9 +141,8 @@ export default function RegisterForm() {
             <div className="mt-5 px-3.5 py-2.5 rounded-xl bg-sky-50/70 border border-sky-200/70 flex items-start gap-2.5 text-xs text-slate-600">
               <ShieldCheck className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                Nama, program studi, dan hak akses peran (Taruna, Dosen, Kaprodi, atau Reviewer)
-                akan otomatis diverifikasi dari data resmi <strong>Master SDM / Siakad</strong>{' '}
-                berdasarkan NIP/NPM Anda.
+                Data diri dan peran Anda diverifikasi otomatis dari{' '}
+                <strong>Master SDM / Siakad</strong> sesuai NIP/NPM.
               </p>
             </div>
 
@@ -311,7 +310,7 @@ export default function RegisterForm() {
                   >
                     <Check className="w-3.5 h-3.5" />
                     <span>
-                      {passwordsMismatch ? 'Konfirmasi belum cocok' : 'Konfirmasi cocok'}
+                      {passwordsMismatch ? 'Konfirmasi belum sesuai' : 'Konfirmasi sesuai'}
                     </span>
                   </span>
                 </div>
