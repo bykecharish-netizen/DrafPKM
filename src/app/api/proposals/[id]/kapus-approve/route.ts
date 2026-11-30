@@ -54,6 +54,27 @@ export async function POST(
     return NextResponse.json({ error: 'Proposal tidak ditemukan' }, { status: 404 });
   }
 
+  // Kunci Urutan Alur (Kontrol 2.3.1 - No Skipping Steps):
+  // Persetujuan Kapus PPM tidak boleh melompati validasi CPL Program Studi.
+  if (['DRAFT', 'MENUNGGU_VALIDASI_PRODI', 'DITOLAK'].includes(proposal.status)) {
+    await logAuditEvent({
+      actor_id: user.id,
+      active_role: Role.KA_PPM,
+      ip_address: clientIp,
+      action_type: 'WORKFLOW_STEP_SKIP_BLOCKED',
+      target_id: proposal.id,
+      status_code: 409,
+      details: `Persetujuan Kapus PPM ditolak karena status proposal '${proposal.status}' belum melewati validasi Prodi.`,
+    });
+
+    return NextResponse.json(
+      {
+        error: `Urutan alur tidak valid: Persetujuan Kapus PPM tidak dapat dilakukan pada berkas berstatus '${proposal.status}'.`,
+      },
+      { status: 409 }
+    );
+  }
+
   let rawBody: unknown;
   try {
     rawBody = await request.json();

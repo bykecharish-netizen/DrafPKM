@@ -96,6 +96,27 @@ export async function POST(
     });
   }
 
+  // 2b. Kunci Urutan Alur (Kontrol 2.3.1 - No Skipping Steps):
+  // Penerbitan Nomor Registrasi PPM hanya sah setelah validasi CPL Program Studi.
+  if (proposal.status !== 'MENUNGGU_REGISTRASI_PPM') {
+    await logAuditEvent({
+      actor_id: user.id,
+      active_role: activeRole,
+      ip_address: clientIp,
+      action_type: 'WORKFLOW_STEP_SKIP_BLOCKED',
+      target_id: proposal.id,
+      status_code: 409,
+      details: `Penerbitan nomor registrasi ditolak karena status proposal '${proposal.status}' belum melewati validasi CPL Program Studi (harus 'MENUNGGU_REGISTRASI_PPM').`,
+    });
+
+    return NextResponse.json(
+      {
+        error: `Urutan alur tidak valid: Penerbitan Nomor Registrasi PPM hanya dapat dilakukan pada berkas berstatus MENUNGGU_REGISTRASI_PPM (status saat ini: ${proposal.status}).`,
+      },
+      { status: 409 }
+    );
+  }
+
   // 3. Bangkitkan Nomor Registrasi Otomatis Sesuai Skema
   const prefix = determineRegistrationPrefix(proposal.skema);
   const currentYear = new Date().getFullYear();

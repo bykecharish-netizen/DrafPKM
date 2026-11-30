@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import { mockStore } from '@/lib/db/mockStore';
 import { verifyPassword } from '@/lib/auth/password';
-import { checkRateLimit, recordFailedAttempt, resetRateLimit } from '@/lib/auth/rate-limit';
+import {
+  checkRateLimitPersistent,
+  normalizeRateLimitIdentifier,
+  recordFailedAttempt,
+  resetRateLimit,
+} from '@/lib/auth/rate-limit';
 import {
   createSession,
   getSessionCookieName,
@@ -43,21 +48,55 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // 1b. Ekstrak identifier mentah untuk Rate Limiting persisten SEBELUM validasi Zod
+  // agar percobaan brute-force memakai kata sandi pendek (<8 karakter) atau payload tidak valid
+  // tetap dihitung dan diblokir HTTP 429 pada percobaan ke-6 (OWASP ASVS V6).
+  const rawIdentifierCandidate =
+    typeof body === 'object' && body !== null
+      ? String((body as Record<string, unknown>).identifier || '')
+      : '';
+  const sanitizedRawId = sanitizeLogInput(rawIdentifierCandidate);
+  const rateLimitTarget = normalizeRateLimitIdentifier(sanitizedRawId || clientIp);
+
+  const preCheckLimit = await checkRateLimitPersistent(clientIp, rateLimitTarget);
+  if (preCheckLimit.isBlocked) {
+    const retrySec = preCheckLimit.retryAfterSeconds ?? 900;
+    await logAuditEvent({
+      actor_id: null,
+      active_role: null,
+      ip_address: clientIp,
+      action_type: 'LOGIN_BLOCKED_RATE_LIMIT',
+      target_id: rateLimitTarget,
+      status_code: 429,
+      details: `Percobaan login diblokir karena melebihi batas 5x gagal per 15 menit. Retry in ${retrySec}s.`,
+    });
+
+    return NextResponse.json(
+      {
+        error: 'Terlalu banyak percobaan login gagal. Silakan coba lagi dalam 15 menit.',
+        retryAfterSeconds: retrySec,
+      },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(retrySec),
+          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+        },
+      }
+    );
+  }
+
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
-    // Sanitasi input mentah untuk audit log pencegah Log Injection (CWE-117)
-    const rawIdentifier =
-      typeof body === 'object' && body !== null
-        ? String((body as Record<string, unknown>).identifier || '')
-        : '';
-    const cleanId = sanitizeLogInput(rawIdentifier);
+    // Catat kegagalan payload tidak valid ke rate limiter & audit log persisten (anti-bypass brute force)
+    recordFailedAttempt(clientIp, rateLimitTarget);
 
     await logAuditEvent({
       actor_id: null,
       active_role: null,
       ip_address: clientIp,
       action_type: 'LOGIN_INVALID_PAYLOAD',
-      target_id: cleanId || 'UNKNOWN',
+      target_id: rateLimitTarget,
       status_code: 401,
       details: 'Payload login tidak memenuhi format skema Zod (anti-enumeration).',
     });
@@ -72,11 +111,12 @@ export async function POST(request: NextRequest) {
   }
 
   const inputIdentifier = parsed.data.identifier;
-  const sanitizedIdentifier = sanitizeLogInput(inputIdentifier);
+  const sanitizedIdentifier = normalizeRateLimitIdentifier(sanitizeLogInput(inputIdentifier));
 
-  // 2. Pemeriksaan Rate Limiting (Maks 5 gagal per 15 menit per IP + identifier)
-  const rateLimitStatus = checkRateLimit(clientIp, inputIdentifier);
+  // 2. Pemeriksaan Rate Limiting Persisten (Maks 5 gagal per 15 menit per IP + identifier)
+  const rateLimitStatus = await checkRateLimitPersistent(clientIp, sanitizedIdentifier);
   if (rateLimitStatus.isBlocked) {
+    const retrySec = rateLimitStatus.retryAfterSeconds ?? 900;
     await logAuditEvent({
       actor_id: null,
       active_role: null,
@@ -84,17 +124,20 @@ export async function POST(request: NextRequest) {
       action_type: 'LOGIN_BLOCKED_RATE_LIMIT',
       target_id: sanitizedIdentifier,
       status_code: 429,
-      details: `Percobaan login diblokir karena melebihi batas 5x gagal per 15 menit. Retry in ${rateLimitStatus.retryAfterSeconds}s.`,
+      details: `Percobaan login diblokir karena melebihi batas 5x gagal per 15 menit. Retry in ${retrySec}s.`,
     });
 
     return NextResponse.json(
       {
         error: 'Terlalu banyak percobaan login gagal. Silakan coba lagi dalam 15 menit.',
-        retryAfterSeconds: rateLimitStatus.retryAfterSeconds,
+        retryAfterSeconds: retrySec,
       },
       {
         status: 429,
-        headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, private' },
+        headers: {
+          'Retry-After': String(retrySec),
+          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+        },
       }
     );
   }
@@ -148,10 +191,10 @@ export async function POST(request: NextRequest) {
       : false;
 
   if (!user || !user.is_active || !isPasswordValid) {
-    // Catat kegagalan ke in-memory rate limiter
-    recordFailedAttempt(clientIp, inputIdentifier);
+    // Catat kegagalan ke in-memory rate limiter (kunci ternormalisasi)
+    recordFailedAttempt(clientIp, sanitizedIdentifier);
 
-    // Catat kegagalan login ke audit log dengan sanitasi Log Injection
+    // Catat kegagalan login ke audit log persisten dengan sanitasi Log Injection
     await logAuditEvent({
       actor_id: user?.id ?? null,
       active_role: null,

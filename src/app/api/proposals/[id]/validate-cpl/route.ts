@@ -5,8 +5,18 @@ import { requireRole } from '@/lib/rbac/requireRole';
 import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
 import { assertNoConflictOfInterest } from '@/lib/rbac/coiGuard';
 import { verifyPassword } from '@/lib/auth/password';
+import { sanitizePlainText } from '@/lib/security/sanitization';
 import { logAuditEvent } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
+import { z } from 'zod';
+
+const validateCplSchema = z
+  .object({
+    password: z.string().min(1, 'Konfirmasi kata sandi wajib diisi sebagai tanda tangan digital internal.'),
+    is_approved: z.boolean().optional().default(true),
+    catatan: z.string().max(1000).optional().default(''),
+  })
+  .strict();
 
 export async function POST(
   request: NextRequest,
@@ -113,15 +123,22 @@ export async function POST(
 
   // 4. Baca Body dan Wajibkan Konfirmasi Kata Sandi (Pengesahan Digital Internal)
   try {
-    const body = await request.json();
-    const { password, is_approved = true, catatan = '' } = body;
-
-    if (!password || typeof password !== 'string') {
+    const rawBody = await request.json();
+    const parsedBody = validateCplSchema.safeParse(rawBody);
+    if (!parsedBody.success) {
       return NextResponse.json(
-        { error: 'Konfirmasi kata sandi wajib diisi sebagai tanda tangan digital internal.' },
+        {
+          error:
+            parsedBody.error.issues[0]?.message ||
+            'Format validasi CPL tidak valid atau mengandung field tidak diizinkan.',
+          details: parsedBody.error.flatten(),
+        },
         { status: 400 }
       );
     }
+
+    const { password, is_approved, catatan } = parsedBody.data;
+    const cleanCatatan = sanitizePlainText(catatan);
 
     // Ambil hash password pengguna
     let passwordHash = '';
@@ -186,7 +203,7 @@ export async function POST(
       status_code: 200,
       details: `Kaprodi ${user.nama_lengkap} (${user.prodi}) berhasil memvalidasi kesesuaian CPL proposal '${proposal.judul}'. Hasil: ${
         is_approved ? 'DISETUJUI -> MENUNGGU_REGISTRASI_PPM' : 'REVISI'
-      }. Catatan: ${catatan || '-'}`,
+      }. Catatan: ${cleanCatatan || '-'}`,
     });
 
     return NextResponse.json({

@@ -120,6 +120,34 @@ export async function POST(
     );
   }
 
+  // 2b. Kunci Urutan Alur (Kontrol 2.3.1 - No Skipping Steps):
+  // Plotting penelaah dilarang melompati tahap Validasi CPL Prodi atau mengubah berkas final.
+  const disallowedAssignStatuses = new Set([
+    'DRAFT',
+    'MENUNGGU_VALIDASI_PRODI',
+    'DITOLAK',
+    'DISETUJUI',
+    'SELESAI',
+  ]);
+  if (disallowedAssignStatuses.has(proposal.status)) {
+    await logAuditEvent({
+      actor_id: user.id,
+      active_role: activeRole,
+      ip_address: clientIp,
+      action_type: 'WORKFLOW_STEP_SKIP_BLOCKED',
+      target_id: proposal.id,
+      status_code: 409,
+      details: `Penugasan penelaah ditolak karena status proposal saat ini '${proposal.status}' belum lolos validasi Prodi atau sudah final.`,
+    });
+
+    return NextResponse.json(
+      {
+        error: `Urutan alur tidak valid: Penugasan penelaah tidak dapat dilakukan pada berkas berstatus '${proposal.status}'.`,
+      },
+      { status: 409 }
+    );
+  }
+
   try {
     const rawBody = await request.json();
 

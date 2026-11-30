@@ -5,6 +5,7 @@ import { requireRole } from '@/lib/rbac/requireRole';
 import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
 import { verifyPassword } from '@/lib/auth/password';
 import { generateApprovalQR } from '@/services/documentService';
+import { sanitizePlainText } from '@/lib/security/sanitization';
 import { logAuditEvent } from '@/lib/security/audit';
 import { Role } from '@prisma/client';
 
@@ -59,8 +60,9 @@ export async function POST(
   }
 
   // 2b. Kunci Urutan Alur (Kontrol 2.3.1 - No Skipping Steps):
-  // Penetapan pendanaan reguler tidak boleh melompati validasi prodi (DRAFT / MENUNGGU_VALIDASI_PRODI).
-  if (['DRAFT', 'MENUNGGU_VALIDASI_PRODI'].includes(proposal.status)) {
+  // Penetapan pendanaan reguler hanya sah pada tahap PENILAIAN_REVIEWER / MENUNGGU_PENETAPAN.
+  const allowedFundingStatuses = new Set(['PENILAIAN_REVIEWER', 'MENUNGGU_PENETAPAN']);
+  if (!allowedFundingStatuses.has(proposal.status)) {
     await logAuditEvent({
       actor_id: user.id,
       active_role: Role.DIREKTUR,
@@ -73,7 +75,7 @@ export async function POST(
 
     return NextResponse.json(
       {
-        error: `Urutan alur tidak valid: Usulan berstatus '${proposal.status}' belum melewati validasi Program Studi. Gunakan penugasan strategis (Bypass) dengan alasan tertulis jika diperlukan.`,
+        error: `Urutan alur tidak valid: Usulan berstatus '${proposal.status}' belum siap untuk penetapan pendanaan reguler. Gunakan penugasan strategis (Bypass) dengan alasan tertulis jika diperlukan.`,
       },
       { status: 409 }
     );
@@ -82,6 +84,7 @@ export async function POST(
   try {
     const rawBody = await request.json();
     const { password, catatan = '' } = rawBody;
+    const cleanCatatan = typeof catatan === 'string' ? sanitizePlainText(catatan) : '';
 
     // 3. Wajibkan Konfirmasi Ulang Password Pengguna (Tanda Tangan Digital Internal BSrE)
     if (!password || typeof password !== 'string') {
@@ -156,7 +159,7 @@ export async function POST(
       action_type: 'DIRECTOR_FUNDING_APPROVED',
       target_id: proposal.id,
       status_code: 200,
-      details: `Direktur (${user.nama_lengkap}) secara resmi mengesahkan penetapan pendanaan untuk proposal '${proposal.judul}' (${proposal.no_registrasi || proposal.no_agenda}). Catatan: ${catatan || '-'}. QR Code verifikasi telah diterbitkan.`,
+      details: `Direktur (${user.nama_lengkap}) secara resmi mengesahkan penetapan pendanaan untuk proposal '${proposal.judul}' (${proposal.no_registrasi || proposal.no_agenda}). Catatan: ${cleanCatatan || '-'}. QR Code verifikasi telah diterbitkan.`,
     });
 
     return NextResponse.json({

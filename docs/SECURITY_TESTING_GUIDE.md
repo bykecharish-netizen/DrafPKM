@@ -31,7 +31,7 @@ curl.exe -I "$BASE_URL"
 ### B. Akun Uji Resmi (Kata Sandi: `Password123!#`)
 | Peran | NIP / NPM (Supabase) | Nama | Prodi / Cakupan |
 | :--- | :--- | :--- | :--- |
-| `PENGUSUL` (Taruna) | `222110045` *(lokal mock: `2120014`)* | Reza Firmansyah | Rekayasa Kriptografi |
+| `PENGUSUL` (Taruna) | `222110088` *(lokal mock: `2120014`)* | Aditya Pratama | Rekayasa Keamanan Siber |
 | `PENGUSUL`, `KAPRODI`, `REVIEWER` | `198503152010121001` | Dr. Budi Santoso | Rekayasa Kriptografi |
 | `PENGUSUL`, `KAPRODI`, `REVIEWER` | `198304212009122001` | Dr. Ratna Wijaya | Rekayasa Keamanan Siber |
 | `STAF_PPM` | `199305102016031004` | Andi Kurniawan | Antrean Satu Pintu PPM |
@@ -88,7 +88,7 @@ Login terlebih dahulu sambil menyimpan cookie ke `cookies.txt`:
 ```powershell
 curl.exe -c cookies.txt -X POST "$BASE_URL/api/auth/login" `
   -H "Content-Type: application/json" `
-  -d "{\"identifier\":\"222110045\",\"password\":\"Password123!#\"}"
+  -d "{\"identifier\":\"222110088\",\"password\":\"Password123!#\"}"
 
 # Coba ubah prodi / nip_npm (read-only)
 curl.exe -i -b cookies.txt -X PATCH "$BASE_URL/api/users/profile" `

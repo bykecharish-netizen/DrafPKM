@@ -12,6 +12,9 @@ import { POST as switchRoleHandler } from '@/app/api/auth/switch-role/route';
 import { GET as adminUsersHandler } from '@/app/api/admin/users/route';
 import { POST as validateCplHandler } from '@/app/api/proposals/[id]/validate-cpl/route';
 import { POST as approveFundingHandler } from '@/app/api/proposals/[id]/approve-funding/route';
+import { POST as registerProposalHandler } from '@/app/api/proposals/[id]/register/route';
+import { POST as assignReviewersHandler } from '@/app/api/proposals/[id]/assign-reviewers/route';
+import { POST as kapusApproveHandler } from '@/app/api/proposals/[id]/kapus-approve/route';
 import { getSessionCookieName, getSessionCookieOptions } from '@/lib/auth/session';
 import { saveProposalFile } from '@/lib/security/storage';
 import fs from 'fs';
@@ -143,13 +146,26 @@ async function main() {
       body: 'targetRole=ADMIN',
     })
   );
+  const proxyRefererCsrf = proxy(
+    reqJson('http://localhost:3000/api/auth/switch-role', 'POST', { targetRole: 'PENGUSUL' }, taruna.token, {
+      Referer: 'https://evil-attacker.example/csrf.html',
+    })
+  );
+  const proxyNoCtWithBody = proxy(
+    new NextRequest(new URL('http://localhost:3000/api/auth/switch-role'), {
+      method: 'POST',
+      headers: { 'Content-Length': '25', Cookie: `session_token=${taruna.token}` },
+    })
+  );
   assert(
     proxyAdminNoAuth.status === 401 &&
       proxyEvilCors.status === 403 &&
       !proxyEvilCors.headers.get('access-control-allow-origin') &&
       proxyCrossSiteCsrf.status === 403 &&
-      proxyFormCsrf.status === 415,
-    'V2/V3 (2.3.1, 3.4.2, 3.5.1-3.5.3): Proxy menolak /api/admin tanpa sesi (401), CORS asing (403, tanpa wildcard), CSRF cross-site (403), & form-urlencoded (415)'
+      proxyRefererCsrf.status === 403 &&
+      proxyFormCsrf.status === 415 &&
+      proxyNoCtWithBody.status === 415,
+    'V2/V3 (2.3.1, 3.4.2, 3.5.1-3.5.3): Proxy menolak /api/admin tanpa sesi (401), CORS asing (403), CSRF Sec-Fetch-Site/Referer (403), & form-urlencoded/tanpa Content-Type (415)'
   );
 
   // 6. Kaprodi Anti-COI & Workflow Step Lock (2.3.1 & V8)
@@ -242,6 +258,58 @@ async function main() {
     isUuidName,
     'V5 L1 (5.3.1): Unggahan PDF disimpan dengan nama acak UUID v4 non-prediktif',
     `fileName="${saved.fileName}"`
+  );
+
+  // 9. V6: Brute-Force menggunakan kata sandi pendek (<8 karakter) tetap memicu 429 pada percobaan ke-6
+  const shortPwStatuses: number[] = [];
+  let retryAfterHdr: string | null = null;
+  for (let i = 1; i <= 6; i++) {
+    const r = await loginHandler(
+      reqJson('http://localhost:3000/api/auth/login', 'POST', {
+        identifier: '199911112222333344',
+        password: `pw${i}`,
+      })
+    );
+    shortPwStatuses.push(r.status);
+    if (r.status === 429) retryAfterHdr = r.headers.get('retry-after');
+  }
+  assert(
+    shortPwStatuses.slice(0, 5).every((s) => s === 401) &&
+      shortPwStatuses[5] === 429 &&
+      Boolean(retryAfterHdr),
+    'V6: Brute-Force sandi pendek (<8 char) tetap terhitung rate limit -> percobaan ke-6 HTTP 429 + Retry-After',
+    `statuses=[${shortPwStatuses.join(',')}], Retry-After=${retryAfterHdr}`
+  );
+
+  // 10. V2 (2.3.1): Kunci Urutan Alur Penuh pada register, assign-reviewers, dan kapus-approve (prop-3 MENUNGGU_VALIDASI_PRODI -> 409)
+  const stafPpm = await loginAs('199305102016031004');
+  const kapusPpm = await loginAs('197801012003121002');
+  const skipRegRes = await registerProposalHandler(
+    reqJson('http://localhost:3000/api/proposals/prop-3/register', 'POST', undefined, stafPpm.token),
+    { params: Promise.resolve({ id: 'prop-3' }) }
+  );
+  const skipAssignRes = await assignReviewersHandler(
+    reqJson(
+      'http://localhost:3000/api/proposals/prop-3/assign-reviewers',
+      'POST',
+      { assignments: [{ reviewer_id: 'u-rev-1', reviewer_slot: 1 }] },
+      kapusPpm.token
+    ),
+    { params: Promise.resolve({ id: 'prop-3' }) }
+  );
+  const skipKapusRes = await kapusApproveHandler(
+    reqJson(
+      'http://localhost:3000/api/proposals/prop-3/kapus-approve',
+      'POST',
+      { decision: 'FORWARD_DIREKTUR', password: 'Password123!#', catatan: 'skip' },
+      kapusPpm.token
+    ),
+    { params: Promise.resolve({ id: 'prop-3' }) }
+  );
+  assert(
+    skipRegRes.status === 409 && skipAssignRes.status === 409 && skipKapusRes.status === 409,
+    'V2 (2.3.1): Lompat tahap validasi Prodi pada /register, /assign-reviewers, & /kapus-approve ditolak HTTP 409',
+    `reg=${skipRegRes.status}, assign=${skipAssignRes.status}, kapus=${skipKapusRes.status}`
   );
 
   console.log(`\n========================================`);
