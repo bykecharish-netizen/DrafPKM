@@ -132,7 +132,11 @@ function PortalShell({ children }: { children: React.ReactNode }) {
   const handleLogout = async () => {
     if (isLoggingOut) return;
     setIsLoggingOut(true);
-    await logout();
+    try {
+      await logout();
+    } finally {
+      setIsLoggingOut(false);
+    }
   };
 
   const handleNavClick = (section: DashboardSectionId, targetId: string) => {

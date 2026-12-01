@@ -54,16 +54,7 @@ export default function LoginForm() {
     return () => clearInterval(interval);
   }, [lockoutSecondsRemaining]);
 
-  // Client-side quick check: if session already exists, redirect to /dashboard
-  useEffect(() => {
-    fetch('/api/auth/me', { headers: { 'Cache-Control': 'no-cache' } })
-      .then((res) => {
-        if (res.ok) {
-          router.replace('/dashboard');
-        }
-      })
-      .catch(() => {});
-  }, [router]);
+  // Pemeriksaan sesi aktif sudah ditangani server-side di src/app/login/page.tsx (menghindari console error 401)
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,8 +78,12 @@ export default function LoginForm() {
       const data = await res.json();
 
       if (res.ok) {
-        router.push('/dashboard');
-        router.refresh();
+        if (typeof window !== 'undefined') {
+          window.location.assign('/dashboard');
+        } else {
+          router.push('/dashboard');
+          router.refresh();
+        }
       } else if (res.status === 429) {
         // OWASP ASVS V2.2.1 Lockout penanganan
         const waitSec = data.retryAfterSeconds || 60;

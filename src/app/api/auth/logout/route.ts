@@ -60,7 +60,10 @@ export async function POST(request: NextRequest) {
 
   response.cookies.set(getSessionCookieName(), '', getSessionCookieOptions(0));
   if (getSessionCookieName() !== SESSION_COOKIE_NAME) {
-    response.cookies.set(SESSION_COOKIE_NAME, '', getSessionCookieOptions(0));
+    response.cookies.set(SESSION_COOKIE_NAME, '', {
+      ...getSessionCookieOptions(0),
+      secure: false,
+    });
   }
 
   response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');

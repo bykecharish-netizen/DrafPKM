@@ -30,6 +30,7 @@ export function getSessionCookieOptions(maxAgeSeconds = IDLE_TIMEOUT_MINUTES * 6
     sameSite: 'lax' as const,
     path: '/',
     maxAge: maxAgeSeconds,
+    ...(maxAgeSeconds <= 0 ? { expires: new Date(0) } : {}),
   };
 }
 
@@ -81,16 +82,30 @@ export async function createSession(
   const expires_at = new Date(now.getTime() + IDLE_TIMEOUT_MS);
 
   try {
-    // 2. Coba simpan ke PostgreSQL via Prisma
-    const session = await prisma.session.create({
-      data: {
-        user_id: userId,
-        token_hash,
-        active_role: defaultRole,
-        last_activity_at: now,
-        expires_at,
-      },
-    });
+    // 2. Simpan ke PostgreSQL via Prisma (dengan 1x retry terhadap gangguan sesaat PgBouncer)
+    let session: Session;
+    try {
+      session = await prisma.session.create({
+        data: {
+          user_id: userId,
+          token_hash,
+          active_role: defaultRole,
+          last_activity_at: now,
+          expires_at,
+        },
+      });
+    } catch {
+      await new Promise((r) => setTimeout(r, 120));
+      session = await prisma.session.create({
+        data: {
+          user_id: userId,
+          token_hash,
+          active_role: defaultRole,
+          last_activity_at: now,
+          expires_at,
+        },
+      });
+    }
 
     return { token, session };
   } catch (err) {
@@ -125,30 +140,24 @@ export async function validateSession(rawToken: string): Promise<SessionWithUser
 
   try {
     let session = null;
-    try {
-      session = await prisma.session.findUnique({
-        where: { token_hash },
-        include: {
-          user: {
-            include: {
-              roles: true,
+    const retryDelays = [100, 250];
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        session = await prisma.session.findUnique({
+          where: { token_hash },
+          include: {
+            user: {
+              include: {
+                roles: true,
+              },
             },
           },
-        },
-      });
-    } catch {
-      // Retry sekali jika terjadi gangguan sesaat PgBouncer/pool koneksi serverless
-      await new Promise((r) => setTimeout(r, 80));
-      session = await prisma.session.findUnique({
-        where: { token_hash },
-        include: {
-          user: {
-            include: {
-              roles: true,
-            },
-          },
-        },
-      });
+        });
+        break;
+      } catch (dbErr) {
+        if (attempt === retryDelays.length) throw dbErr;
+        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+      }
     }
 
     if (session) {
@@ -301,7 +310,10 @@ export async function clearSessionCookie(): Promise<void> {
     const cookieStore = await cookies();
     cookieStore.set(getSessionCookieName(), '', getSessionCookieOptions(0));
     if (getSessionCookieName() !== SESSION_COOKIE_NAME) {
-      cookieStore.set(SESSION_COOKIE_NAME, '', getSessionCookieOptions(0));
+      cookieStore.set(SESSION_COOKIE_NAME, '', {
+        ...getSessionCookieOptions(0),
+        secure: false,
+      });
     }
   } catch {
     // Abaikan jika dipanggil di luar request context

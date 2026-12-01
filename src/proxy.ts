@@ -164,14 +164,14 @@ export function proxy(request: NextRequest) {
       }
 
       // Tolak simple-request CSRF content-type (form-urlencoded / text/plain)
-      // dan tolak body tanpa Content-Type yang sah (izinkan body kosong misal POST /api/auth/logout)
+      // dan tolak body ber-payload (content-length > 0) tanpa Content-Type yang sah
+      // (tetap izinkan POST ber-body kosong seperti /api/auth/logout yang mungkin diberi Transfer-Encoding oleh proxy Edge)
       const contentType = (request.headers.get('content-type') || '').toLowerCase().trim();
       const contentLength = Number(request.headers.get('content-length') || '0');
-      const hasTransferEncoding = Boolean(request.headers.get('transfer-encoding'));
       const isAllowedContentType =
         contentType.includes('application/json') || contentType.includes('multipart/form-data');
 
-      if ((contentType && !isAllowedContentType) || (!contentType && (contentLength > 0 || hasTransferEncoding))) {
+      if ((contentType && !isAllowedContentType) || (!contentType && contentLength > 0)) {
         return NextResponse.json(
           {
             error:

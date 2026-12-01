@@ -591,6 +591,9 @@ export default function DashboardPage() {
     try {
       const res = await fetch(`/api/proposals/${prop.id}/register`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+        credentials: 'same-origin',
       });
       const data = await res.json();
       if (!res.ok) {

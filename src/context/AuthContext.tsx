@@ -91,11 +91,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+    } catch {
+      // Tetap lanjutkan pembersihan state dan pengalihan penuh ke beranda
     } finally {
       setUser(null);
-      router.push('/');
-      router.refresh();
+      if (typeof window !== 'undefined') {
+        window.location.replace('/');
+      } else {
+        router.replace('/');
+        router.refresh();
+      }
     }
   };
 

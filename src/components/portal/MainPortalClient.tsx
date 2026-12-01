@@ -140,13 +140,25 @@ export default function MainPortalClient({ initialUser }: MainPortalClientProps)
     if (isLoggingOut) return;
     setIsLoggingOut(true);
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+    } catch {
+      // Tetap lanjutkan pembersihan state
     } finally {
       setUser(null);
       setLiveProposals(null);
       setViewMode('GUEST');
       setIsLoggingOut(false);
-      router.refresh();
+      if (typeof window !== 'undefined') {
+        window.location.replace('/');
+      } else {
+        router.refresh();
+      }
     }
   };
 
