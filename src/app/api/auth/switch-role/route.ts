@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { mockStore } from '@/lib/db/mockStore';
-import { extractSessionTokenFromRequest, getCurrentSession } from '@/lib/auth/session';
+import {
+  extractSessionTokenFromRequest,
+  getCurrentSession,
+  getSessionCookieName,
+  getSessionCookieOptions,
+  regenerateSession,
+  setSessionCookie,
+} from '@/lib/auth/session';
 import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 import { switchRoleSchema } from '@/lib/validation/authSchemas';
 
@@ -15,9 +21,8 @@ const NO_CACHE_HEADERS = {
 export async function POST(request: NextRequest) {
   const clientIp = extractClientIp(request);
 
-  // 1. Verifikasi Sesi Aktif
+  // 1. Verifikasi Sesi Aktif di server
   const tokenFromReq = extractSessionTokenFromRequest(request);
-
   const session = await getCurrentSession(tokenFromReq);
   if (!session) {
     return NextResponse.json(
@@ -26,7 +31,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 2. Parsing & Normalisasi Payload
+  // 2. Parsing & validasi Zod ketat (.strict())
   let body: unknown;
   try {
     body = await request.json();
@@ -37,10 +42,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Dukung normalisasi jika klien lama mengirimkan atribut { role: '...' }
-  if (typeof body === 'object' && body !== null) {
+  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
     const raw = body as Record<string, unknown>;
-    if (!raw.targetRole && raw.role) {
+    if (raw.targetRole === undefined && raw.role !== undefined) {
       raw.targetRole = raw.role;
       delete raw.role;
     }
@@ -54,75 +58,81 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const targetRole = parsed.data.targetRole as Role;
+  const requestedRole = parsed.data.targetRole as Role;
 
-  // 3. Validasi Otorisasi: Wajib periksa ke tabel user_roles di database bahwa user_id benar-benar memiliki targetRole
-  let hasRole = false;
-  try {
-    const userRoleRecord = await prisma.userRole.findFirst({
-      where: {
-        user_id: session.user.id,
-        role: targetRole,
-      },
-    });
-    hasRole = !!userRoleRecord;
-  } catch {
-    // Fallback verifikasi in-memory mock store
-    hasRole = session.user.roles.some((r) => r.role === targetRole);
-  }
+  // 3. Periksa langsung ke tabel UserRole di database bahwa requestedRole dimiliki & aktif
+  const userRoleRecord = await prisma.userRole.findFirst({
+    where: {
+      userId: session.user.id,
+      role: requestedRole,
+      isActive: true,
+    },
+  });
 
-  if (!hasRole) {
-    // Catat upaya pergantian peran ilegal ke audit log (OWASP ASVS 403 Forbidden)
+  if (!userRoleRecord) {
     await logAuditEvent({
-      actor_id: session.user.id,
-      active_role: session.active_role,
-      ip_address: clientIp,
-      action_type: 'SWITCH_ROLE_FORBIDDEN',
-      target_id: targetRole,
-      status_code: 403,
-      details: `Upaya tidak sah beralih ke peran '${targetRole}'. Peran tidak terdaftar pada tabel user_roles milik pengguna.`,
+      actorId: session.user.id,
+      activeRole: session.activeRole,
+      action: 'ROLE_SWITCH_FORBIDDEN',
+      targetType: 'SESSION',
+      targetId: session.id,
+      fromStatus: session.activeRole,
+      toStatus: requestedRole,
+      metadata: {
+        requestedRole,
+        reason: 'ROLE_NOT_ASSIGNED_OR_INACTIVE',
+      },
+      ipAddress: clientIp,
     });
 
     return NextResponse.json(
-      { error: 'Peran tidak diizinkan untuk akun ini' },
+      { error: 'Peran tidak diizinkan atau tidak aktif untuk akun ini' },
       { status: 403, headers: NO_CACHE_HEADERS }
     );
   }
 
-  // 4. Perbarui active_role pada tabel sessions
-  const previousRole = session.active_role;
-  try {
-    await prisma.session.update({
-      where: { id: session.id },
-      data: {
-        active_role: targetRole,
-        last_activity_at: new Date(),
-      },
-    });
-  } catch {
-    const sess = mockStore.sessions.get(session.token_hash);
-    if (sess) {
-      sess.active_role = targetRole;
-      sess.last_activity_at = new Date();
-    }
-  }
+  const previousRole = session.activeRole;
 
-  // 5. Catat Pergantian Peran Sukses ke Audit Log
+  // 4. Regenerasi ID sesi & token baru saat perpindahan peran (ASVS V3)
+  const { token: newToken, session: newSession } = await regenerateSession(
+    session.id,
+    session.user.id,
+    requestedRole,
+    {
+      ipAddress: clientIp,
+      userAgent: request.headers.get('user-agent'),
+    }
+  );
+
+  await setSessionCookie(newToken);
+
+  // 5. Catat event ROLE_SWITCHED ke AuditLog
   await logAuditEvent({
-    actor_id: session.user.id,
-    active_role: targetRole,
-    ip_address: clientIp,
-    action_type: 'SWITCH_ROLE_SUCCESS',
-    target_id: targetRole,
-    status_code: 200,
-    details: `Pengguna ${session.user.nama_lengkap} (${session.user.nip_npm}) berhasil beralih peran dari ${previousRole} ke ${targetRole}.`,
+    actorId: session.user.id,
+    activeRole: requestedRole,
+    action: 'ROLE_SWITCHED',
+    targetType: 'SESSION',
+    targetId: newSession.id,
+    fromStatus: previousRole,
+    toStatus: requestedRole,
+    metadata: {
+      nip: session.user.nip,
+      previousRole,
+      newRole: requestedRole,
+      sessionRegenerated: true,
+    },
+    ipAddress: clientIp,
   });
 
-  return NextResponse.json(
+  const response = NextResponse.json(
     {
       message: 'Peran berhasil diubah',
-      active_role: targetRole,
+      activeRole: requestedRole,
     },
     { status: 200, headers: NO_CACHE_HEADERS }
   );
+
+  response.cookies.set(getSessionCookieName(), newToken, getSessionCookieOptions());
+
+  return response;
 }

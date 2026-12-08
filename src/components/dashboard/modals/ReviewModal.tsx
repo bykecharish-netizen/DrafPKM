@@ -1,19 +1,16 @@
 'use client';
 
 import React, { useState } from 'react';
+import { AlertCircle, CheckCircle2, Clock, FileText, Lock, X } from 'lucide-react';
+import { formatSlaCountdown, type SopProposalItem } from '@/types/proposal';
+import { isSafeUrl } from '@/lib/security/sanitization';
+import { apiUrl, withBasePath } from '@/lib/utils/basePath';
 
 interface ReviewModalProps {
   isOpen: boolean;
-  proposal: {
-    id: string;
-    judul: string;
-    no_agenda: string | null;
-    no_registrasi: string | null;
-    tahap: string;
-    skema: string;
-  } | null;
+  proposal: SopProposalItem | null;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (message?: string) => void;
 }
 
 export default function ReviewModal({
@@ -22,324 +19,392 @@ export default function ReviewModal({
   onClose,
   onSuccess,
 }: ReviewModalProps) {
-  const [scoreKriteria1, setScoreKriteria1] = useState(80); // 30% Keterbaruan & Urgensi
-  const [scoreKriteria2, setScoreKriteria2] = useState(85); // 40% Metodologi & Desain
-  const [scoreKriteria3, setScoreKriteria3] = useState(80); // 30% Potensi Luaran Sandi/Siber
-
-  const [catatan, setCatatan] = useState('');
-  const [isLocking, setIsLocking] = useState(false);
+  const initialOwnReview = proposal?.reviews?.[0];
+  const [skorSubstansi, setSkorSubstansi] = useState(initialOwnReview?.skorSubstansi ?? 80);
+  const [skorMetodologi, setSkorMetodologi] = useState(initialOwnReview?.skorMetodologi ?? 80);
+  const [skorLuaran, setSkorLuaran] = useState(initialOwnReview?.skorLuaran ?? 80);
+  const [rekomendasiHasil, setRekomendasiHasil] = useState<'DITERIMA' | 'REVISI' | 'DITOLAK'>(
+    initialOwnReview?.rekomendasiHasil === 'REVISI' || initialOwnReview?.rekomendasiHasil === 'DITOLAK'
+      ? initialOwnReview.rekomendasiHasil
+      : 'DITERIMA'
+  );
+  const [catatanPenilaian, setCatatanPenilaian] = useState(
+    initialOwnReview?.catatanPenilaian ?? ''
+  );
+  const [isLocked, setIsLocked] = useState(false);
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+
+  const [statusVerifikasi, setStatusVerifikasi] = useState<'DISETUJUI' | 'PERLU_PERBAIKAN_ULANG'>(
+    'DISETUJUI'
+  );
+  const [catatanVerifikasi, setCatatanVerifikasi] = useState('');
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (!isOpen || !proposal) return null;
 
-  // Hitung total skor bobot (30% + 40% + 30%)
-  const totalScore = Math.round(
-    scoreKriteria1 * 0.3 + scoreKriteria2 * 0.4 + scoreKriteria3 * 0.3
-  );
+  const isVerifyRevisionMode = proposal.status === 'MENUNGGU_VERIFIKASI_REVISI';
+  const totalScore =
+    Math.round((skorSubstansi * 0.35 + skorMetodologi * 0.35 + skorLuaran * 0.3) * 10) / 10;
 
-  const isBlindReview = proposal.tahap === 'PROPOSAL';
+  const slaLabel = isVerifyRevisionMode
+    ? formatSlaCountdown(proposal.slaCekRevisiBatasAt, 'SLA Cek Revisi (1 Hari)')
+    : formatSlaCountdown(proposal.slaReviuBatasAt, 'SLA Reviu (10 Hari)');
 
   const handleOpenDocument = async () => {
     try {
-      const res = await fetch(`/api/proposals/${proposal.id}/document`);
+      const res = await fetch(apiUrl(`/api/proposals/${proposal.id}/document`), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
       const data = await res.json();
-      if (data.success && data.document_url) {
-        window.open(data.document_url, '_blank');
+      const targetUrl: string | undefined = data.downloadUrl || data.documentUrl;
+      if (res.ok && targetUrl && isSafeUrl(targetUrl)) {
+        const resolved = targetUrl.startsWith('/') ? withBasePath(targetUrl) : targetUrl;
+        window.open(resolved, '_blank', 'noopener,noreferrer');
       } else {
-        alert('Tautan dokumen tidak tersedia.');
+        setErrorMessage('Dokumen tidak tersedia atau gagal diverifikasi keamanannya.');
       }
     } catch {
-      alert('Gagal mengambil tautan dokumen.');
+      setErrorMessage('Gagal mengambil tautan dokumen proposal.');
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!catatan || catatan.trim().length < 5) {
+    setErrorMessage(null);
+
+    if (catatanPenilaian.trim().length < 5) {
       setErrorMessage('Catatan telaah minimal 5 karakter.');
       return;
     }
 
-    if (isLocking && !password) {
-      setErrorMessage(
-        'Konfirmasi kata sandi akun wajib diisi untuk mengunci penilaian secara resmi.'
-      );
+    if (isLocked && !password) {
+      setErrorMessage('Konfirmasi kata sandi wajib diisi untuk mengunci Form Penilaian.');
       return;
     }
 
     setIsLoading(true);
-    setErrorMessage(null);
-
     try {
-      const res = await fetch(`/api/reviews/${proposal.id}`, {
+      const res = await fetch(apiUrl(`/api/reviews/${proposal.id}`), {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          skor: totalScore,
-          catatan: catatan.trim(),
-          is_locked: isLocking,
-          password: isLocking ? password : undefined,
+          skorSubstansi,
+          skorMetodologi,
+          skorLuaran,
+          rekomendasiHasil,
+          catatanPenilaian: catatanPenilaian.trim(),
+          isLocked,
+          password: isLocked ? password : undefined,
         }),
       });
 
       const data = await res.json();
-
       if (!res.ok) {
-        throw new Error(data.error || 'Gagal menyimpan penilaian');
+        throw new Error(data.error || 'Gagal menyimpan Form Penilaian Proposal');
       }
 
       onClose();
-      onSuccess();
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Terjadi kesalahan sistem');
+      onSuccess(data.message);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Terjadi kesalahan sistem');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSubmitVerifyRevision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    if (catatanVerifikasi.trim().length < 3) {
+      setErrorMessage('Catatan pemeriksaan revisi minimal 3 karakter.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await fetch(apiUrl(`/api/reviews/${proposal.id}/verify-revision`), {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          statusVerifikasi,
+          catatanVerifikasi: catatanVerifikasi.trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal menyimpan hasil pemeriksaan revisi');
+      }
+
+      setCatatanVerifikasi('');
+      onClose();
+      onSuccess(data.message);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Terjadi kesalahan sistem');
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 my-8">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center space-x-2">
-            <span className="material-symbols-outlined text-sky-600">rate_review</span>
-            <h3 className="text-base font-bold text-slate-900">
-              Formulir Evaluasi Substansi ({proposal.tahap === 'PROPOSAL' ? 'FO-018' : 'FO-021'})
-            </h3>
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-[#0B1F4B]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div className="bg-white rounded-xl max-w-2xl w-full border border-[#E2E8F0] shadow-2xl my-8 overflow-hidden">
+        <div className="h-[2px] w-full bg-gradient-to-r from-[#0B1F4B] to-[#0F766E]" />
+        <div className="p-6">
+          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+            <div>
+              <h3 className="text-base font-bold text-[#0B1F4B]">
+                {isVerifyRevisionMode
+                  ? 'Pemeriksaan Revisi Proposal (Pereviu Internal)'
+                  : 'Form Penilaian Proposal (Blind Review)'}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Identitas pengusul dan penilaian 2 pereviu lainnya dirahasiakan
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1 rounded-lg text-slate-400 hover:text-[#0B1F4B] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button className="text-slate-400 hover:text-slate-600" onClick={onClose}>
-            <span className="material-symbols-outlined">close</span>
-          </button>
-        </div>
 
-        {errorMessage && (
-          <div className="mt-3 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center space-x-2">
-            <span className="material-symbols-outlined text-sm text-rose-600">error</span>
-            <span>{errorMessage}</span>
+          {errorMessage && (
+            <div className="mt-3 p-3 bg-[#FFF1F2] border border-[#FECDD3] rounded-lg text-xs text-[#BE123C] flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
+          <div className="mt-4 p-3.5 bg-[#F4F7FB] border border-[#E2E8F0] rounded-xl text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono font-semibold text-[#1D5FD6]">
+                {proposal.nomorProposal || proposal.id}
+              </span>
+              {slaLabel && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-mono text-[11px]">
+                  <Clock className="w-3 h-3" />
+                  <span>{slaLabel}</span>
+                </span>
+              )}
+            </div>
+            <p className="font-semibold text-[#0B1F4B]">{proposal.judul}</p>
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] text-slate-500">
+                Pemohon: <strong>[PENELAAHAN ANONIM]</strong>
+              </span>
+              <button
+                type="button"
+                onClick={handleOpenDocument}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-[11px] font-semibold cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Unduh Naskah Anonim (.PDF)</span>
+              </button>
+            </div>
           </div>
-        )}
 
-        {/* Indikator Status Blind Review (Double-Blind Review Aktif) */}
-        {isBlindReview ? (
-          <div className="mt-3 p-3 bg-slate-900 border border-sky-400/40 rounded-xl text-xs font-mono text-cyan-300 flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <span className="material-symbols-outlined text-sky-400 text-lg">visibility_off</span>
+          {isVerifyRevisionMode ? (
+            <form className="mt-4 space-y-4" onSubmit={handleSubmitVerifyRevision}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStatusVerifikasi('DISETUJUI')}
+                  className={`p-3 rounded-xl border text-left text-xs cursor-pointer ${
+                    statusVerifikasi === 'DISETUJUI'
+                      ? 'border-[#0F766E] bg-[#ECFDF5] text-[#0F766E]'
+                      : 'border-[#E2E8F0] bg-white text-slate-600'
+                  }`}
+                >
+                  <span className="font-bold flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Revisi Sesuai &amp; Disetujui</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusVerifikasi('PERLU_PERBAIKAN_ULANG')}
+                  className={`p-3 rounded-xl border text-left text-xs cursor-pointer ${
+                    statusVerifikasi === 'PERLU_PERBAIKAN_ULANG'
+                      ? 'border-[#BE123C] bg-[#FFF1F2] text-[#BE123C]'
+                      : 'border-[#E2E8F0] bg-white text-slate-600'
+                  }`}
+                >
+                  <span className="font-bold block">Perlu Perbaikan Ulang</span>
+                </button>
+              </div>
+
               <div>
-                <p className="font-bold text-white tracking-wide">DOUBLE-BLIND REVIEW AKTIF (FO-016)</p>
-                <p className="text-[11px] text-slate-300">
-                  Identitas pengusul, NIP/NPM, dan metadata berkas telah dibersihkan oleh sistem.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleOpenDocument}
-              className="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[11px] font-sans font-semibold transition-all shrink-0 flex items-center space-x-1"
-            >
-              <span className="material-symbols-outlined text-[14px]">file_open</span>
-              <span>Buka Dokumen Anonim</span>
-            </button>
-          </div>
-        ) : (
-          <div className="mt-3 p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs font-mono text-sky-900 flex items-center justify-between">
-            <div>
-              <p className="font-bold text-sky-800">TAHAP LAPORAN (FO-023/FO-018)</p>
-              <p className="text-[11px] text-sky-700">Identitas pengusul dibuka untuk evaluasi capaian akhir.</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleOpenDocument}
-              className="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[11px] font-sans font-semibold transition-all shrink-0 flex items-center space-x-1"
-            >
-              <span className="material-symbols-outlined text-[14px]">file_open</span>
-              <span>Buka Berkas</span>
-            </button>
-          </div>
-        )}
-
-        {/* Informasi Proposal */}
-        <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">No. Registrasi / Agenda:</span>
-            <span className="font-bold text-sky-700">{proposal.no_registrasi || proposal.no_agenda}</span>
-          </div>
-          <div className="mt-1">
-            <span className="text-slate-400">Judul Usulan:</span>
-            <p className="font-semibold text-slate-800 font-sans text-xs line-clamp-2 mt-0.5">
-              {proposal.judul}
-            </p>
-          </div>
-        </div>
-
-        <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
-          {/* Rubrik Penilaian FO-018 / FO-021 */}
-          <div className="space-y-3 bg-slate-50/70 p-3.5 rounded-xl border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <span className="text-xs font-mono font-bold text-slate-800 uppercase">
-                Rubrik Penilaian Substansi
-              </span>
-              <span className="text-xs font-mono font-bold text-sky-700 bg-sky-100 px-2.5 py-0.5 rounded-full">
-                Skor Akhir: {totalScore} / 100
-              </span>
-            </div>
-
-            {/* Kriteria 1: 30% */}
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1">
-                <label className="font-medium text-slate-700">
-                  1. Keterbaruan, Urgensi &amp; Keaslian Riset Sandi/Siber (30%)
+                <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                  Catatan Pemeriksaan Revisi *
                 </label>
-                <span className="font-mono font-bold text-slate-800">{scoreKriteria1}</span>
+                <textarea
+                  rows={3}
+                  required
+                  className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
+                  placeholder="Jelaskan hasil pengecekan perbaikan naskah revisi..."
+                  value={catatanVerifikasi}
+                  onChange={(e) => setCatatanVerifikasi(e.target.value)}
+                />
               </div>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={scoreKriteria1}
-                onChange={(e) => setScoreKriteria1(Number(e.target.value))}
-                className="w-full accent-sky-600"
-              />
-            </div>
 
-            {/* Kriteria 2: 40% */}
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1">
-                <label className="font-medium text-slate-700">
-                  2. Ketepatan Metodologi, Fuzzing &amp; Roadmap Riset (40%)
-                </label>
-                <span className="font-mono font-bold text-slate-800">{scoreKriteria2}</span>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-4 py-2 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isLoading ? 'Menyimpan...' : 'Simpan Verifikasi Revisi'}
+                </button>
               </div>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={scoreKriteria2}
-                onChange={(e) => setScoreKriteria2(Number(e.target.value))}
-                className="w-full accent-sky-600"
-              />
-            </div>
-
-            {/* Kriteria 3: 30% */}
-            <div>
-              <div className="flex items-center justify-between text-xs mb-1">
-                <label className="font-medium text-slate-700">
-                  3. Potensi Luaran (Paten, Jurnal Sinta &amp; Dampak Pertahanan) (30%)
-                </label>
-                <span className="font-mono font-bold text-slate-800">{scoreKriteria3}</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={scoreKriteria3}
-                onChange={(e) => setScoreKriteria3(Number(e.target.value))}
-                className="w-full accent-sky-600"
-              />
-            </div>
-          </div>
-
-          {/* Catatan Telaah Kritis */}
-          <div>
-            <label className="block text-xs font-mono font-medium text-slate-700 mb-1">
-              Catatan Telaah &amp; Rekomendasi Substantif <span className="text-rose-500">*</span>
-            </label>
-            <textarea
-              required
-              rows={3}
-              className="w-full text-xs rounded-lg border border-slate-300 py-2 px-3 focus:border-sky-500 focus:ring-sky-500 bg-white"
-              placeholder="Berikan catatan teknis mendalam mengenai kelemahan protokol, pengujian side-channel, atau penguatan teorema..."
-              value={catatan}
-              onChange={(e) => setCatatan(e.target.value)}
-            />
-          </div>
-
-          {/* Pilihan: Simpan Sementara vs Kunci Permanen */}
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-            <div className="flex items-center space-x-2">
-              <input
-                type="checkbox"
-                id="lock-check"
-                checked={isLocking}
-                onChange={(e) => setIsLocking(e.target.checked)}
-                className="rounded text-sky-600 focus:ring-sky-500"
-              />
-              <label htmlFor="lock-check" className="text-xs font-mono font-bold text-slate-800">
-                Kunci &amp; Sahkan Penilaian Resmi (is_locked = true)
-              </label>
-            </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed pl-5">
-              Penilaian yang telah dikunci tidak dapat diubah kembali. Skor rata-rata akan otomatis direkapitulasi setelah dewan reviewer lainnya menyelesaikan penguncian.
-            </p>
-
-            {/* Konfirmasi Kata Sandi jika Kunci Dipilih */}
-            {isLocking && (
-              <div className="mt-2 pt-2 border-t border-slate-200 pl-5">
-                <label className="block text-[11px] font-mono font-medium text-slate-700 mb-1">
-                  Konfirmasi Kata Sandi Akun Penelaah:
-                </label>
-                <div className="relative">
+            </form>
+          ) : (
+            <form className="mt-4 space-y-4" onSubmit={handleSubmitReview}>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                    Substansi &amp; Urgensi (35%)
+                  </label>
                   <input
-                    type={showPassword ? 'text' : 'password'}
-                    required={isLocking}
-                    className="w-full text-xs rounded-lg border border-slate-300 py-2 pl-3 pr-10 bg-white focus:border-sky-500 focus:ring-sky-500"
-                    placeholder="Masukkan kata sandi akun Anda..."
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={skorSubstansi}
+                    onChange={(e) => setSkorSubstansi(Number(e.target.value))}
+                    className="w-full text-xs font-mono rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                    Metodologi &amp; Desain (35%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={skorMetodologi}
+                    onChange={(e) => setSkorMetodologi(Number(e.target.value))}
+                    className="w-full text-xs font-mono rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                    Target Luaran &amp; RAB (30%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={skorLuaran}
+                    onChange={(e) => setSkorLuaran(Number(e.target.value))}
+                    className="w-full text-xs font-mono rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center p-3 rounded-xl bg-[#F4F7FB] border border-[#E2E8F0]">
+                <div className="text-xs">
+                  <span className="text-slate-500">Total Skor Terbobot:</span>{' '}
+                  <strong className="font-mono text-base text-[#0B1F4B]">{totalScore} / 100</strong>
+                </div>
+                <div>
+                  <select
+                    value={rekomendasiHasil}
+                    onChange={(e) =>
+                      setRekomendasiHasil(e.target.value as 'DITERIMA' | 'REVISI' | 'DITOLAK')
+                    }
+                    className="w-full text-xs font-semibold rounded-lg border border-[#E2E8F0] py-1.5 px-3 bg-white"
+                  >
+                    <option value="DITERIMA">Rekomendasi: DITERIMA</option>
+                    <option value="REVISI">Rekomendasi: REVISI</option>
+                    <option value="DITOLAK">Rekomendasi: DITOLAK</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                  Catatan Evaluasi Tertulis *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
+                  placeholder="Tuliskan masukan substansi, metodologi, atau hal yang perlu diperbaiki..."
+                  value={catatanPenilaian}
+                  onChange={(e) => setCatatanPenilaian(e.target.value)}
+                />
+              </div>
+
+              <div className="p-3 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF]/60 space-y-2.5">
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#0B1F4B] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isLocked}
+                    onChange={(e) => setIsLocked(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <Lock className="w-3.5 h-3.5 text-[#1D5FD6]" />
+                  <span>Kunci Penilaian Permanen &amp; Tanda Tangan Digital</span>
+                </label>
+
+                {isLocked && (
+                  <input
+                    type="password"
+                    required
+                    placeholder="Masukkan kata sandi akun Pereviu untuk mengunci penilaian"
+                    className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">
-                      {showPassword ? 'visibility_off' : 'visibility'}
-                    </span>
-                  </button>
-                </div>
+                )}
               </div>
-            )}
-          </div>
 
-          <div className="pt-2 flex justify-end space-x-2">
-            <button
-              className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              onClick={onClose}
-              type="button"
-              disabled={isLoading}
-            >
-              Batal
-            </button>
-            <button
-              className={`px-4 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center space-x-1.5 disabled:opacity-50 transition-colors ${
-                isLocking
-                  ? 'bg-slate-900 hover:bg-slate-800'
-                  : 'bg-sky-600 hover:bg-sky-500'
-              }`}
-              type="submit"
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <>
-                  <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Menyimpan...</span>
-                </>
-              ) : (
-                <>
-                  <span className="material-symbols-outlined text-sm">
-                    {isLocking ? 'lock' : 'save'}
-                  </span>
-                  <span>{isLocking ? 'Kunci & Sahkan Nilai' : 'Simpan Draft'}</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={isLoading}
+                  className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-4 py-2 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isLoading
+                    ? 'Menyimpan...'
+                    : isLocked
+                    ? 'Kunci & Kirim Penilaian'
+                    : 'Simpan Draft Penilaian'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

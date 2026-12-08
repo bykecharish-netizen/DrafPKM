@@ -3,6 +3,7 @@
 import React from 'react';
 import { BookOpen, Download, FileText, X } from 'lucide-react';
 import { OFFICIAL_GUIDES } from '@/constants/schemes';
+import { withBasePath } from '@/lib/utils/basePath';
 
 interface GuidanceModalProps {
   isOpen: boolean;
@@ -24,7 +25,6 @@ export default function GuidanceModal({ isOpen, onClose }: GuidanceModalProps) {
       }}
     >
       <div className="bg-white rounded-xl max-w-xl w-full border border-[#E2E8F0] shadow-[0_20px_48px_-12px_rgba(11,31,75,0.24)] overflow-hidden">
-        {/* Sovereign Gold Top Accent Line */}
         <div className="h-[2px] w-full bg-gradient-to-r from-[#0B1F4B] via-[#C8962E] to-[#1D5FD6]" />
 
         <div className="p-6">
@@ -38,10 +38,10 @@ export default function GuidanceModal({ isOpen, onClose }: GuidanceModalProps) {
                   id="guidance-modal-title"
                   className="text-base font-bold text-[#0B1F4B] tracking-[-0.02em]"
                 >
-                  Pedoman &amp; Template Resmi PKM 2026
+                  Pedoman &amp; Template SOP 28/PS/09/2026
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Dokumen standar pengajuan dan penilaian internal Unit PPM Poltek SSN
+                  Dokumen resmi pengajuan dan penilaian Penelitian &amp; PkM Poltek SSN
                 </p>
               </div>
             </div>
@@ -49,7 +49,7 @@ export default function GuidanceModal({ isOpen, onClose }: GuidanceModalProps) {
               type="button"
               aria-label="Tutup jendela pedoman"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-[#0B1F4B] hover:bg-[#F4F7FB] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6]"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-[#0B1F4B] hover:bg-[#F4F7FB] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -77,9 +77,9 @@ export default function GuidanceModal({ isOpen, onClose }: GuidanceModalProps) {
                 </div>
 
                 <a
-                  href={guide.href}
+                  href={withBasePath(guide.href)}
                   download={guide.filename}
-                  className="px-3.5 py-2 bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6] focus-visible:ring-offset-1"
+                  className="px-3.5 py-2 bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Unduh PDF</span>
@@ -90,12 +90,12 @@ export default function GuidanceModal({ isOpen, onClose }: GuidanceModalProps) {
 
           <div className="mt-5 pt-4 border-t border-[#E2E8F0] flex items-center justify-between gap-3">
             <span className="font-mono text-[11px] text-slate-400">
-              Siklus PKM 2026 • Poltek SSN
+              Pusat PPM • Poltek SSN 2026
             </span>
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F4F7FB] hover:text-[#0B1F4B] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6]"
+              className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F4F7FB] hover:text-[#0B1F4B] transition-colors cursor-pointer"
             >
               Tutup
             </button>

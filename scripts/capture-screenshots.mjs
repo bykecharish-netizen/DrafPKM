@@ -96,7 +96,6 @@ async function capture() {
   // 6. Screenshot Pengusul dengan Modal Usulan Baru
   console.log('6. Mengambil screenshot 06_modal_usulan_baru.png...');
   try {
-    const btnUsulan = await page.$('button#btn-create-proposal, button:has-text("Buat Usulan Baru"), button');
     // Cari tombol "Buat Usulan Baru"
     await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll('button'));

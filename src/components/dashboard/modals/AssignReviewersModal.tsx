@@ -1,44 +1,30 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { AlertCircle, ShieldAlert, UserCheck, Users, X } from 'lucide-react';
+import type { SopProposalItem } from '@/types/proposal';
+import { apiUrl } from '@/lib/utils/basePath';
 
 interface ReviewerOption {
   id: string;
-  nip_npm: string;
-  nama_lengkap: string;
+  nip: string;
+  namaLengkap: string;
   gelar: string | null;
-  jabatan?: string | null;
+  jabatan: string | null;
   prodi: string | null;
-  kelompok_keilmuan: string | null;
-  availability_status?: string;
+  kelompokKeilmuan: string | null;
+  availabilityStatus: string;
 }
 
 interface ExcludedReviewerOption extends ReviewerOption {
-  exclusion_reasons: string[];
+  exclusionReasons: string[];
 }
 
 interface AssignReviewersModalProps {
   isOpen: boolean;
-  proposal: {
-    id: string;
-    judul: string;
-    no_agenda: string | null;
-    no_registrasi: string | null;
-    kelompok_keilmuan?: string | null;
-    ketua?: {
-      id?: string;
-      nama_lengkap: string;
-    } | null;
-    members?: Array<{
-      user_id?: string;
-      peran_tim: string;
-      user?: {
-        nama_lengkap: string;
-      };
-    }>;
-  } | null;
+  proposal: SopProposalItem | null;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (message?: string) => void;
 }
 
 export default function AssignReviewersModal({
@@ -47,316 +33,345 @@ export default function AssignReviewersModal({
   onClose,
   onSuccess,
 }: AssignReviewersModalProps) {
-  const [reviewers, setReviewers] = useState<ReviewerOption[]>([]);
-  const [excludedReviewers, setExcludedReviewers] = useState<ExcludedReviewerOption[]>([]);
-  const [proposalField, setProposalField] = useState<string | null>(null);
+  const [eligible, setEligible] = useState<ReviewerOption[]>([]);
+  const [excluded, setExcluded] = useState<ExcludedReviewerOption[]>([]);
   const [slot1, setSlot1] = useState('');
   const [slot2, setSlot2] = useState('');
   const [slot3, setSlot3] = useState('');
+  const [skPenunjukan, setSkPenunjukan] = useState('SK-DIR/015/IX/2026');
+  const [rejectReason, setRejectReason] = useState('');
+  const [showRejectMode, setShowRejectMode] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
-  const [isFetchingCandidates, setIsFetchingCandidates] = useState(false);
+  const [isFetching, setIsFetching] = useState(Boolean(isOpen && proposal?.id));
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Ambil daftar kandidat Pereviu yang sudah disaring di server berdasarkan 3 syarat sekaligus (P07 & P08):
-  // (a) Peran REVIEWER & AKTIF, (b) kelompok_keilmuan cocok, (c) Bebas COI.
   useEffect(() => {
-    if (isOpen && proposal?.id) {
-      setIsFetchingCandidates(true);
-      setErrorMessage(null);
-      setSlot1('');
-      setSlot2('');
-      setSlot3('');
+    if (!isOpen || !proposal?.id) return;
+    let cancelled = false;
 
-      fetch(`/api/proposals/${proposal.id}/assign-reviewers`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.success && Array.isArray(data.data)) {
-            setReviewers(data.data);
-            setExcludedReviewers(Array.isArray(data.excluded) ? data.excluded : []);
-            setProposalField(data.proposal?.kelompok_keilmuan ?? proposal.kelompok_keilmuan ?? null);
-          } else {
-            setReviewers([]);
-            setExcludedReviewers([]);
-          }
-        })
-        .catch(() => {
-          setReviewers([]);
-          setExcludedReviewers([]);
-        })
-        .finally(() => {
-          setIsFetchingCandidates(false);
-        });
-    }
-  }, [isOpen, proposal?.id, proposal?.kelompok_keilmuan]);
+    fetch(apiUrl(`/api/proposals/${proposal.id}/assign-reviewers`), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        if (data.success) {
+          setEligible(Array.isArray(data.data) ? data.data : []);
+          setExcluded(Array.isArray(data.excluded) ? data.excluded : []);
+        } else {
+          setEligible([]);
+          setExcluded([]);
+          setErrorMessage(data.error || 'Gagal memuat kandidat pereviu.');
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setEligible([]);
+        setExcluded([]);
+        setErrorMessage('Gagal memuat kandidat pereviu dari server.');
+      })
+      .finally(() => {
+        if (!cancelled) setIsFetching(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, proposal?.id]);
 
   if (!isOpen || !proposal) return null;
 
-  // Kumpulan ID yang memiliki konflik kepentingan (Ketua & Anggota)
-  const conflictUserIds = new Set<string>();
-  if (proposal.ketua?.id) {
-    conflictUserIds.add(proposal.ketua.id);
-  }
-  if (proposal.members) {
-    proposal.members.forEach((m) => {
-      if (m.user_id) conflictUserIds.add(m.user_id);
-    });
-  }
+  const selectedIds = [slot1, slot2, slot3].filter(Boolean);
+  const hasDuplicates = new Set(selectedIds).size !== selectedIds.length;
+  const hasExactThree = selectedIds.length === 3 && !hasDuplicates;
 
-  const isCoiConflicted = (reviewerId: string) => {
-    return conflictUserIds.has(reviewerId);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleAssignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMessage(null);
 
-    const assignments: Array<{ reviewer_id: string; reviewer_slot: number }> = [];
-    if (slot1) assignments.push({ reviewer_id: slot1, reviewer_slot: 1 });
-    if (slot2) assignments.push({ reviewer_id: slot2, reviewer_slot: 2 });
-    if (slot3) assignments.push({ reviewer_id: slot3, reviewer_slot: 3 });
-
-    if (assignments.length === 0) {
-      setErrorMessage('Minimal 1 orang penelaah (Slot 1) harus dipilih.');
+    if (selectedIds.length !== 3) {
+      setErrorMessage(
+        'Sesuai SOP 28/PS/09/2026, Kepala Pusat PPM wajib menunjuk tepat 3 orang Pereviu Internal.'
+      );
       return;
     }
 
-    // Validasi duplikasi slot di sisi klien
-    const ids = assignments.map((a) => a.reviewer_id);
-    if (new Set(ids).size !== ids.length) {
-      setErrorMessage('Penelaah yang sama tidak boleh ditugaskan pada lebih dari satu slot.');
+    if (hasDuplicates) {
+      setErrorMessage('Ketiga slot pereviu harus diisi oleh 3 dosen yang berbeda.');
       return;
-    }
-
-    // Validasi COI di sisi klien
-    for (const a of assignments) {
-      if (isCoiConflicted(a.reviewer_id)) {
-        setErrorMessage('Salah satu penelaah yang dipilih terdaftar sebagai Ketua/Anggota pada berkas ini (Konflik Kepentingan).');
-        return;
-      }
     }
 
     setIsLoading(true);
-    setErrorMessage(null);
-
     try {
-      const res = await fetch(`/api/proposals/${proposal.id}/assign-reviewers`, {
+      const res = await fetch(apiUrl(`/api/proposals/${proposal.id}/assign-reviewers`), {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ assignments }),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assignments: [
+            { reviewerId: slot1, reviewerSlot: 1 },
+            { reviewerId: slot2, reviewerSlot: 2 },
+            { reviewerId: slot3, reviewerSlot: 3 },
+          ],
+          skPenunjukan: skPenunjukan.trim() || undefined,
+        }),
       });
 
       const data = await res.json();
-
       if (!res.ok) {
-        throw new Error(data.error || 'Gagal menugaskan penelaah');
+        throw new Error(data.error || 'Gagal menugaskan 3 Pereviu Internal');
       }
 
       onClose();
-      onSuccess();
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Terjadi kesalahan sistem');
+      onSuccess(data.message);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Terjadi kesalahan sistem');
     } finally {
       setIsLoading(false);
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 my-8">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center space-x-2">
-            <span className="material-symbols-outlined text-sky-600">group_add</span>
-            <h3 className="text-base font-bold text-slate-900">
-              Penunjukan Penelaah (Slot 1–3) Bebas COI
-            </h3>
-          </div>
-          <button className="text-slate-400 hover:text-slate-600" onClick={onClose}>
-            <span className="material-symbols-outlined">close</span>
-          </button>
-        </div>
+  const handleRejectProposal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+    setIsLoading(true);
 
-        {errorMessage && (
-          <div className="mt-3 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center space-x-2">
-            <span className="material-symbols-outlined text-sm text-rose-600">error</span>
-            <span>{errorMessage}</span>
-          </div>
+    try {
+      const res = await fetch(apiUrl(`/api/proposals/${proposal.id}/kapus-decision`), {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          approved: false,
+          catatan: rejectReason.trim() || 'Proposal tidak disetujui lanjut ke tahap reviu.',
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal memproses keputusan Kapus PPM');
+      }
+
+      onClose();
+      onSuccess(data.message);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Terjadi kesalahan sistem');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const renderSlotSelect = (
+    slotLabel: string,
+    value: string,
+    setter: (v: string) => void,
+    otherSelected: string[]
+  ) => (
+    <div>
+      <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+        {slotLabel} *
+      </label>
+      <select
+        required
+        value={value}
+        onChange={(e) => setter(e.target.value)}
+        disabled={isFetching}
+        className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white text-[#0B1F4B]"
+      >
+        <option value="">-- Pilih Pereviu Internal Bebas CoI --</option>
+        {eligible.map((r) => {
+          const alreadyPickedElsewhere = otherSelected.includes(r.id);
+          return (
+            <option key={r.id} value={r.id} disabled={alreadyPickedElsewhere}>
+              {r.namaLengkap} ({r.nip} • {r.prodi || '-'})
+              {alreadyPickedElsewhere ? ' [Sudah dipilih di slot lain]' : ''}
+            </option>
+          );
+        })}
+        {excluded.length > 0 && (
+          <optgroup label="Dikecualikan Otomatis (CoI / Status Nonaktif)">
+            {excluded.map((ex) => (
+              <option key={ex.id} value={ex.id} disabled>
+                ⛔ {ex.namaLengkap} — {ex.exclusionReasons[0]}
+              </option>
+            ))}
+          </optgroup>
         )}
+      </select>
+    </div>
+  );
 
-        {/* Informasi Proposal & Tim Pengusul */}
-        <div className="mt-4 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">No. Registrasi / Agenda:</span>
-            <span className="font-bold text-sky-700">{proposal.no_registrasi || proposal.no_agenda}</span>
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-[#0B1F4B]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div className="bg-white rounded-xl max-w-2xl w-full border border-[#E2E8F0] shadow-2xl my-8 overflow-hidden">
+        <div className="h-[2px] w-full bg-gradient-to-r from-[#0B1F4B] via-[#C8962E] to-[#1D5FD6]" />
+        <div className="p-6">
+          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+            <div className="flex items-center gap-2">
+              <Users className="w-5 h-5 text-[#1D5FD6]" />
+              <div>
+                <h3 className="text-base font-bold text-[#0B1F4B]">
+                  Persetujuan &amp; Penunjukan Tepat 3 Pereviu Internal
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  SOP 28/PS/09/2026 &amp; CoI Guard • SLA Penilaian Reviu 10 Hari
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1 rounded-lg text-slate-400 hover:text-[#0B1F4B] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <div className="mt-1">
-            <span className="text-slate-400">Judul:</span>
-            <p className="font-semibold text-slate-800 font-sans text-xs line-clamp-2 mt-0.5">
-              {proposal.judul}
+
+          {errorMessage && (
+            <div className="mt-3 p-3 bg-[#FFF1F2] border border-[#FECDD3] rounded-lg text-xs text-[#BE123C] flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
+          <div className="mt-4 p-3.5 bg-[#F4F7FB] border border-[#E2E8F0] rounded-xl text-xs space-y-1">
+            <span className="font-mono text-[11px] font-semibold text-[#1D5FD6]">
+              {proposal.nomorProposal || proposal.id}
+            </span>
+            <p className="font-semibold text-[#0B1F4B]">{proposal.judul}</p>
+            <p className="text-[11px] text-slate-500">
+              Pemohon: <strong>{proposal.pemohon?.namaLengkap || '-'}</strong> • {proposal.prodi}
             </p>
           </div>
-          <div className="mt-1 flex items-center justify-between gap-2">
-            <span className="text-slate-400">Kelompok Keilmuan Proposal:</span>
-            <span className="font-semibold text-[#0B1F4B]">
-              {proposalField || proposal.kelompok_keilmuan || 'Umum (Semua Bidang)'}
-            </span>
-          </div>
-          <div className="mt-2 pt-2 border-t border-slate-200 text-[11px] text-slate-500">
-            <span>Tim Pengusul: </span>
-            <strong className="text-slate-700">
-              {proposal.ketua?.nama_lengkap || 'Ketua'}
-              {proposal.members && proposal.members.length > 0
-                ? `, ${proposal.members.map((m) => m.user?.nama_lengkap).filter(Boolean).join(', ')}`
-                : ''}
-            </strong>
-          </div>
-        </div>
 
-        {/* Banner Filter Server 3 Syarat (P07 & P08) */}
-        <div className="mt-3 p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl flex items-start space-x-2 text-[11px] font-mono text-blue-900">
-          <span className="material-symbols-outlined text-blue-600 text-sm mt-0.5">shield</span>
-          <span>
-            Filter server aktif: hanya menampilkan Pereviu berstatus AKTIF (bukan Tugas Belajar/Nonaktif), kelompok keilmuan sesuai proposal, dan bebas Konflik Kepentingan (COI).
-          </span>
-        </div>
-
-        {isFetchingCandidates ? (
-          <div className="mt-4 py-6 text-center text-xs text-slate-500">
-            Menyaring kandidat penelaah dari server...
-          </div>
-        ) : reviewers.length === 0 ? (
-          <div className="mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-            Belum ada kandidat penelaah AKTIF yang cocok dengan kelompok keilmuan{' '}
-            <strong>{proposalField || proposal.kelompok_keilmuan || '-'}</strong> dan bebas COI.
-            Perbarui bidang keilmuan atau status dosen melalui modul Sekretaris PPM.
-          </div>
-        ) : null}
-
-        {excludedReviewers.length > 0 && (
-          <details className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600">
-            <summary className="cursor-pointer font-semibold text-slate-700">
-              {excludedReviewers.length} penelaah otomatis disaring keluar oleh server
-            </summary>
-            <ul className="mt-2 space-y-1 max-h-28 overflow-y-auto">
-              {excludedReviewers.map((ex) => (
-                <li key={ex.id} className="leading-snug">
-                  <strong className="text-slate-800">{ex.nama_lengkap}</strong>:{' '}
-                  <span>{ex.exclusion_reasons.join('; ')}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-
-        <form className="mt-4 space-y-3.5" onSubmit={handleSubmit}>
-          {/* Slot 1 (Wajib) */}
-          <div>
-            <label className="block text-xs font-mono font-medium text-slate-700 mb-1">
-              Penelaah Slot 1 <span className="text-rose-500">*</span>
-            </label>
-            <select
-              required
-              className="w-full text-xs rounded-lg border border-slate-300 py-2 px-3 bg-white"
-              value={slot1}
-              onChange={(e) => setSlot1(e.target.value)}
-            >
-              <option value="">-- Pilih Penelaah Slot 1 --</option>
-              {reviewers.map((r) => {
-                const conflicted = isCoiConflicted(r.id);
-                return (
-                  <option key={`slot1-${r.id}`} value={r.id} disabled={conflicted}>
-                    {r.nama_lengkap} {r.gelar ? `(${r.gelar})` : ''} — {r.kelompok_keilmuan || r.prodi}{' '}
-                    {conflicted ? '⛔ [KONFLIK KEPENTINGAN]' : ''}
-                  </option>
-                );
-              })}
-            </select>
-            {slot1 && isCoiConflicted(slot1) && (
-              <p className="text-[11px] text-rose-600 mt-1 font-mono">
-                ⛔ Terdeteksi Konflik Kepentingan: Penelaah tercatat di tim pengusul!
+          {excluded.length > 0 && (
+            <div className="mt-3 p-3 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-[11px] text-[#92400E] space-y-1">
+              <p className="font-bold flex items-center gap-1.5">
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>
+                  {excluded.length} dosen dikecualikan otomatis oleh CoI / Status Filter:
+                </span>
               </p>
-            )}
-          </div>
+              {excluded.map((ex) => (
+                <p key={ex.id} className="pl-5">
+                  • <strong>{ex.namaLengkap}</strong>: {ex.exclusionReasons.join('; ')}
+                </p>
+              ))}
+            </div>
+          )}
 
-          {/* Slot 2 */}
-          <div>
-            <label className="block text-xs font-mono font-medium text-slate-700 mb-1">
-              Penelaah Slot 2 (Opsional)
-            </label>
-            <select
-              className="w-full text-xs rounded-lg border border-slate-300 py-2 px-3 bg-white"
-              value={slot2}
-              onChange={(e) => setSlot2(e.target.value)}
-            >
-              <option value="">-- Pilih Penelaah Slot 2 --</option>
-              {reviewers.map((r) => {
-                const conflicted = isCoiConflicted(r.id);
-                return (
-                  <option key={`slot2-${r.id}`} value={r.id} disabled={conflicted || r.id === slot1}>
-                    {r.nama_lengkap} {r.gelar ? `(${r.gelar})` : ''} — {r.kelompok_keilmuan || r.prodi}{' '}
-                    {conflicted ? '⛔ [KONFLIK KEPENTINGAN]' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          {/* Slot 3 */}
-          <div>
-            <label className="block text-xs font-mono font-medium text-slate-700 mb-1">
-              Penelaah Slot 3 (Opsional)
-            </label>
-            <select
-              className="w-full text-xs rounded-lg border border-slate-300 py-2 px-3 bg-white"
-              value={slot3}
-              onChange={(e) => setSlot3(e.target.value)}
-            >
-              <option value="">-- Pilih Penelaah Slot 3 --</option>
-              {reviewers.map((r) => {
-                const conflicted = isCoiConflicted(r.id);
-                return (
-                  <option
-                    key={`slot3-${r.id}`}
-                    value={r.id}
-                    disabled={conflicted || r.id === slot1 || r.id === slot2}
-                  >
-                    {r.nama_lengkap} {r.gelar ? `(${r.gelar})` : ''} — {r.kelompok_keilmuan || r.prodi}{' '}
-                    {conflicted ? '⛔ [KONFLIK KEPENTINGAN]' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          <div className="pt-2 flex justify-end space-x-2">
+          <div className="mt-4 flex items-center gap-2 border-b border-[#E2E8F0] pb-2 text-xs">
             <button
-              className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              onClick={onClose}
               type="button"
-              disabled={isLoading}
+              onClick={() => setShowRejectMode(false)}
+              className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                !showRejectMode
+                  ? 'bg-[#0B1F4B] text-white'
+                  : 'text-slate-600 hover:bg-[#F4F7FB]'
+              }`}
             >
-              Batal
+              Setujui &amp; Tunjuk 3 Pereviu
             </button>
             <button
-              className="px-4 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-500 transition-colors flex items-center space-x-1.5 disabled:opacity-50"
-              type="submit"
-              disabled={isLoading}
+              type="button"
+              onClick={() => setShowRejectMode(true)}
+              className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                showRejectMode
+                  ? 'bg-[#BE123C] text-white'
+                  : 'text-slate-600 hover:bg-[#F4F7FB]'
+              }`}
             >
-              {isLoading ? (
-                <>
-                  <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Menyimpan...</span>
-                </>
-              ) : (
-                <>
-                  <span className="material-symbols-outlined text-sm">assignment_ind</span>
-                  <span>Tugaskan Penelaah</span>
-                </>
-              )}
+              Tolak Proposal
             </button>
           </div>
-        </form>
+
+          {!showRejectMode ? (
+            <form className="mt-4 space-y-3.5" onSubmit={handleAssignSubmit}>
+              {renderSlotSelect('Pereviu Internal 1 (Wajib)', slot1, setSlot1, [slot2, slot3])}
+              {renderSlotSelect('Pereviu Internal 2 (Wajib)', slot2, setSlot2, [slot1, slot3])}
+              {renderSlotSelect('Pereviu Internal 3 (Wajib)', slot3, setSlot3, [slot1, slot2])}
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                  Nomor SK Penunjukan Pereviu
+                </label>
+                <input
+                  type="text"
+                  className="w-full text-xs font-mono rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
+                  value={skPenunjukan}
+                  onChange={(e) => setSkPenunjukan(e.target.value)}
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono text-slate-500">
+                  Terpilih:{' '}
+                  <strong className={hasExactThree ? 'text-[#0F766E]' : 'text-[#BE123C]'}>
+                    {new Set(selectedIds).size} / 3 pereviu unik
+                  </strong>
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={isLoading}
+                    className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 hover:bg-[#F4F7FB] cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isLoading || !hasExactThree || isFetching}
+                    className="px-4 py-2 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>{isLoading ? 'Menugaskan...' : 'Tugaskan 3 Pereviu'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : (
+            <form className="mt-4 space-y-3.5" onSubmit={handleRejectProposal}>
+              <div>
+                <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                  Alasan Penolakan Proposal *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
+                  placeholder="Jelaskan alasan penolakan proposal oleh Kapus PPM..."
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-4 py-2 rounded-lg bg-[#BE123C] hover:bg-[#9F1239] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isLoading ? 'Memproses...' : 'Tolak Proposal'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

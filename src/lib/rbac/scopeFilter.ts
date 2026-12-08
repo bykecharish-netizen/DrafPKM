@@ -1,69 +1,158 @@
-import { Prisma, Role } from '@prisma/client';
+import { Prisma, ProposalStatus, Role } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { mockStore } from '@/lib/db/mockStore';
 import type { SessionWithUser } from '@/lib/auth/session';
 import { logAuditEvent } from '@/lib/security/audit';
 
+export const STATUS_PASCA_KAPRODI: ProposalStatus[] = [
+  ProposalStatus.MENUNGGU_VERIFIKASI_KELENGKAPAN,
+  ProposalStatus.DIKEMBALIKAN_KELENGKAPAN,
+  ProposalStatus.MENUNGGU_CEK_ANGGARAN_POK,
+  ProposalStatus.DIKEMBALIKAN_ANGGARAN_POK,
+  ProposalStatus.MENUNGGU_PENUNJUKAN_REVIEWER,
+  ProposalStatus.DALAM_PROSES_REVIU,
+  ProposalStatus.MENUNGGU_KOORDINASI_HASIL_REVIU,
+  ProposalStatus.REVISI_HASIL_REVIU,
+  ProposalStatus.MENUNGGU_VERIFIKASI_REVISI,
+  ProposalStatus.MENUNGGU_DRAF_NOTA_DINAS,
+  ProposalStatus.MENUNGGU_TTE_NOTA_DINAS,
+  ProposalStatus.DIKEMBALIKAN_NOTA_DINAS,
+  ProposalStatus.MENUNGGU_DISPOSISI_DIREKTUR,
+  ProposalStatus.DIKEMBALIKAN_DISPOSISI_DIREKTUR,
+  ProposalStatus.MENUNGGU_DRAF_DOKUMEN_ADMIN,
+  ProposalStatus.MENUNGGU_PEMERIKSAAN_DOKUMEN_ADMIN,
+  ProposalStatus.DIKEMBALIKAN_DOKUMEN_ADMIN,
+  ProposalStatus.MENUNGGU_PENGESAHAN_DIREKTUR,
+  ProposalStatus.DALAM_PELAKSANAAN,
+  ProposalStatus.MENUNGGU_VERIFIKASI_LAPORAN,
+  ProposalStatus.DIARSIPKAN,
+  ProposalStatus.DITOLAK,
+];
+
+export const STATUS_PASCA_KELENGKAPAN: ProposalStatus[] = STATUS_PASCA_KAPRODI.filter(
+  (s) =>
+    s !== ProposalStatus.MENUNGGU_VERIFIKASI_KELENGKAPAN &&
+    s !== ProposalStatus.DIKEMBALIKAN_KELENGKAPAN
+);
+
+export const STATUS_PASCA_POK: ProposalStatus[] = STATUS_PASCA_KELENGKAPAN.filter(
+  (s) =>
+    s !== ProposalStatus.MENUNGGU_CEK_ANGGARAN_POK &&
+    s !== ProposalStatus.DIKEMBALIKAN_ANGGARAN_POK
+);
+
+export const STATUS_NOTA_DINAS_DAN_LANJUTAN: ProposalStatus[] = [
+  ProposalStatus.MENUNGGU_DRAF_NOTA_DINAS,
+  ProposalStatus.MENUNGGU_TTE_NOTA_DINAS,
+  ProposalStatus.DIKEMBALIKAN_NOTA_DINAS,
+  ProposalStatus.MENUNGGU_DISPOSISI_DIREKTUR,
+  ProposalStatus.DIKEMBALIKAN_DISPOSISI_DIREKTUR,
+  ProposalStatus.MENUNGGU_DRAF_DOKUMEN_ADMIN,
+  ProposalStatus.MENUNGGU_PEMERIKSAAN_DOKUMEN_ADMIN,
+  ProposalStatus.DIKEMBALIKAN_DOKUMEN_ADMIN,
+  ProposalStatus.MENUNGGU_PENGESAHAN_DIREKTUR,
+  ProposalStatus.DALAM_PELAKSANAAN,
+  ProposalStatus.MENUNGGU_VERIFIKASI_LAPORAN,
+  ProposalStatus.DIARSIPKAN,
+];
+
+export const STATUS_DIREKTUR_DISPOSISI_DAN_LANJUTAN: ProposalStatus[] = [
+  ProposalStatus.MENUNGGU_DISPOSISI_DIREKTUR,
+  ProposalStatus.DIKEMBALIKAN_DISPOSISI_DIREKTUR,
+  ProposalStatus.MENUNGGU_DRAF_DOKUMEN_ADMIN,
+  ProposalStatus.MENUNGGU_PEMERIKSAAN_DOKUMEN_ADMIN,
+  ProposalStatus.DIKEMBALIKAN_DOKUMEN_ADMIN,
+  ProposalStatus.MENUNGGU_PENGESAHAN_DIREKTUR,
+  ProposalStatus.DALAM_PELAKSANAAN,
+  ProposalStatus.MENUNGGU_VERIFIKASI_LAPORAN,
+  ProposalStatus.DIARSIPKAN,
+];
+
 /**
- * Menghasilkan klausa WHERE Prisma otomatis berdasarkan konteks sesi server aktif
- * untuk mencegah kerentanan IDOR (Insecure Direct Object Reference) dan BOLA (Broken Object Level Authorization).
- *
- * Aturan Otorisasi Data Sisi Server (OWASP ASVS Level 1):
- * - PENGUSUL: Hanya proposal milik sendiri (ketua_id == user.id) atau di mana user menjadi anggota tim (proposal_members).
- * - KAPRODI: Hanya proposal yang sesuai dengan Program Studi Kaprodi (prodi == user.prodi).
- * - REVIEWER: Hanya proposal yang ditugaskan kepadanya di tabel proposal_reviews (reviewer_id == user.id).
- * - KA_PPM, DIREKTUR, ADMIN: Akses lintas prodi untuk pengawasan, penetapan, dan tata kelola sistem.
+ * Menghasilkan klausa WHERE Prisma sisi server berdasarkan activeRole (Anti-IDOR / ASVS V1):
+ * - PEMOHON: hanya proposal miliknya sendiri (sebagai pemohon atau anggota tim).
+ * - KAPRODI: hanya proposal dari prodi miliknya.
+ * - REVIEWER: hanya proposal yang ditugaskan kepadanya di ProposalReviewer (dan bebas CoI).
+ * - STAF_DATA_PPM, SEKRETARIS_PPM, KAPUS_PPM, ADMIN_UMUM_PPM: hanya proposal yang sudah
+ *   lolos tahap Kaprodi sesuai antrean kerja masing-masing peran.
+ * - DIREKTUR: hanya proposal yang telah dilengkapi Nota Dinas ber-TTE Kapus PPM atau
+ *   laporan akhir yang telah diarsipkan untuk disampaikan ke Direktur.
  */
 export function getProposalScopeFilter(
   session: SessionWithUser,
   extraWhere?: Prisma.ProposalWhereInput
 ): Prisma.ProposalWhereInput {
-  const activeRole = session.active_role as Role;
+  const activeRole = session.activeRole;
   const userId = session.user.id;
   const userProdi = session.user.prodi;
 
   let roleFilter: Prisma.ProposalWhereInput;
 
   switch (activeRole) {
-    case Role.PENGUSUL:
-      // Hanya proposal miliknya sebagai ketua atau sebagai anggota tim
+    case Role.PEMOHON:
       roleFilter = {
-        OR: [
-          { ketua_id: userId },
-          { members: { some: { user_id: userId } } },
-        ],
+        OR: [{ pemohonId: userId }, { members: { some: { userId } } }],
       };
       break;
 
     case Role.KAPRODI:
-      // Hanya proposal yang terdaftar di program studinya
       roleFilter = {
         prodi: userProdi && userProdi.trim() !== '' ? userProdi : '___UNASSIGNED_PRODI___',
       };
       break;
 
     case Role.REVIEWER:
-      // Hanya proposal yang secara resmi ditugaskan kepada penelaah ini
       roleFilter = {
-        reviews: {
-          some: {
-            reviewer_id: userId,
-          },
-        },
+        AND: [
+          { reviews: { some: { reviewerId: userId } } },
+          { pemohonId: { not: userId } },
+          { members: { none: { userId } } },
+        ],
       };
       break;
 
-    case Role.KA_PPM:
-    case Role.DIREKTUR:
-    case Role.ADMIN:
-    case Role.STAF_PPM:
+    case Role.STAF_DATA_PPM:
+      roleFilter = {
+        status: { in: STATUS_PASCA_KAPRODI },
+      };
+      break;
+
     case Role.SEKRETARIS_PPM:
-      // Akses institusional lintas program studi
-      roleFilter = {};
+      roleFilter = {
+        status: { in: STATUS_PASCA_KELENGKAPAN },
+      };
+      break;
+
+    case Role.KAPUS_PPM:
+      roleFilter = {
+        status: { in: STATUS_PASCA_POK },
+      };
+      break;
+
+    case Role.ADMIN_UMUM_PPM:
+      roleFilter = {
+        status: { in: STATUS_NOTA_DINAS_DAN_LANJUTAN },
+      };
+      break;
+
+    case Role.DIREKTUR:
+      roleFilter = {
+        OR: [
+          {
+            AND: [
+              { nomorNotaDinas: { not: null } },
+              { tteNotaDinasAt: { not: null } },
+              { status: { in: STATUS_DIREKTUR_DISPOSISI_DAN_LANJUTAN } },
+            ],
+          },
+          {
+            status: ProposalStatus.DIARSIPKAN,
+            laporanAkhirUrl: { not: null },
+          },
+        ],
+      };
       break;
 
     default:
-      // Prinsip Default Deny: jika peran tidak dikenali, kunci akses ke 0 hasil
       roleFilter = { id: '___FORBIDDEN_SCOPE___' };
       break;
   }
@@ -72,22 +161,19 @@ export function getProposalScopeFilter(
     return roleFilter;
   }
 
-  // Gabungkan roleFilter dengan kondisi filter tambahan pemohon menggunakan AND
   return {
     AND: [roleFilter, extraWhere],
   };
 }
 
 /**
- * Memeriksa apakah satu proposal tertentu berada dalam lingkup hak akses sesi pengguna.
- * Mencegah IDOR saat pengguna mencoba membaca atau mengubah proposal berdasarkan ID di URL.
+ * Memeriksa apakah proposal berada dalam lingkup hak akses peran aktif saat ini.
  */
 export async function isProposalInScope(
   proposalId: string,
   session: SessionWithUser
 ): Promise<boolean> {
   if (!proposalId) return false;
-
   try {
     const scopedWhere = getProposalScopeFilter(session, { id: proposalId });
     const count = await prisma.proposal.count({
@@ -95,35 +181,12 @@ export async function isProposalInScope(
     });
     return count > 0;
   } catch {
-    // Fallback in-memory mock store
-    const activeRole = session.active_role as Role;
-    const userId = session.user.id;
-    const userProdi = session.user.prodi;
-    const prop = mockStore.proposals.find((p) => p.id === proposalId);
-    if (!prop) return false;
-
-    switch (activeRole) {
-      case Role.PENGUSUL:
-        return prop.ketua_id === userId || prop.members.some((m) => m.user_id === userId);
-      case Role.KAPRODI:
-        return prop.prodi === userProdi;
-      case Role.REVIEWER:
-        return prop.reviews.some((r) => r.reviewer_id === userId);
-      case Role.KA_PPM:
-      case Role.DIREKTUR:
-      case Role.ADMIN:
-      case Role.STAF_PPM:
-      case Role.SEKRETARIS_PPM:
-        return true;
-      default:
-        return false;
-    }
+    return false;
   }
 }
 
 /**
- * Memastikan proposal berada dalam lingkup hak akses pengguna.
- * Jika melanggar, otomatis mencatat pelanggaran IDOR ke tabel audit_logs.
+ * Guard akses objek proposal; mencatat pelanggaran IDOR/BOLA ke AuditLog jika di luar cakupan.
  */
 export async function assertProposalInScope(
   proposalId: string,
@@ -135,13 +198,16 @@ export async function assertProposalInScope(
 
   if (!allowed) {
     await logAuditEvent({
-      actor_id: session.user.id,
-      active_role: session.active_role,
-      ip_address: clientIp,
-      action_type: 'IDOR_ACCESS_BLOCKED',
-      target_id: proposalId,
-      status_code: 403,
-      details: `Upaya akses objek di luar kewenangan (IDOR/BOLA) terdeteksi. Proposal '${proposalId}' berada di luar lingkup peran '${session.active_role}'.`,
+      actorId: session.user.id,
+      activeRole: session.activeRole,
+      action: 'IDOR_ACCESS_BLOCKED',
+      targetType: 'PROPOSAL',
+      targetId: proposalId,
+      metadata: {
+        actionContext,
+        activeRole: session.activeRole,
+      },
+      ipAddress: clientIp,
     });
     return false;
   }

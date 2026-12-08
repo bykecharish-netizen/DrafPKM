@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'SIM-PKM Poltek SSN — Sistem Informasi Manajemen PKM Taruna',
+  title: 'SIM-PPM Poltek SSN — Sistem Informasi Manajemen Penelitian & Pengabdian',
   description:
     'Sistem Informasi Manajemen Penelitian dan Pengabdian kepada Masyarakat Politeknik Siber dan Sandi Negara',
 };

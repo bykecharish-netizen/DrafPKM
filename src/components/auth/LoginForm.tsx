@@ -4,39 +4,33 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { sanitizePlainText } from '@/lib/security/sanitization';
+import { apiUrl, withBasePath } from '@/lib/utils/basePath';
 
 export default function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [identifier, setIdentifier] = useState('');
+  const [identifier, setIdentifier] = useState(() => {
+    const nipParam = searchParams.get('nip');
+    return nipParam ? sanitizePlainText(nipParam) : '';
+  });
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
 
-  useEffect(() => {
-    const nipParam = searchParams.get('nip');
-    if (nipParam) {
-      setIdentifier(sanitizePlainText(nipParam));
-    }
+  const [errorMessage, setErrorMessage] = useState<string | null>(() => {
     const errorParam = searchParams.get('error');
-    if (errorParam) {
-      setErrorMessage(sanitizePlainText(errorParam));
-    }
-  }, [searchParams]);
-
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    return errorParam ? sanitizePlainText(errorParam) : null;
+  });
   const [isLoading, setIsLoading] = useState(false);
 
-  // OWASP ASVS V2.2.1 Brute-Force lockout
+  // OWASP ASVS V2 Brute-Force lockout timer
   const [lockoutSecondsRemaining, setLockoutSecondsRemaining] = useState(0);
 
-  // Modal lupa password
+  // Modal lupa password (non-enumerating)
   const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
   const [forgotIdentifier, setForgotIdentifier] = useState('');
   const [forgotSuccess, setForgotSuccess] = useState(false);
 
-  // Timer countdown lockout
   useEffect(() => {
     if (lockoutSecondsRemaining <= 0) return;
 
@@ -54,8 +48,6 @@ export default function LoginForm() {
     return () => clearInterval(interval);
   }, [lockoutSecondsRemaining]);
 
-  // Pemeriksaan sesi aktif sudah ditangani server-side di src/app/login/page.tsx (menghindari console error 401)
-
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -65,9 +57,10 @@ export default function LoginForm() {
     setErrorMessage(null);
 
     try {
-      // POST ke /api/auth/login via HTTP body JSON (DILARANG via GET / query string)
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           identifier: identifier.trim(),
@@ -79,21 +72,19 @@ export default function LoginForm() {
 
       if (res.ok) {
         if (typeof window !== 'undefined') {
-          window.location.assign('/dashboard');
+          window.location.assign(withBasePath('/dashboard'));
         } else {
           router.push('/dashboard');
           router.refresh();
         }
       } else if (res.status === 429) {
-        // OWASP ASVS V2.2.1 Lockout penanganan
-        const waitSec = data.retryAfterSeconds || 60;
+        const waitSec = Number(data.retryAfterSeconds) || 60;
         setLockoutSecondsRemaining(waitSec);
         setErrorMessage(
-          `Terlalu banyak percobaan gagal. Akun/IP dikunci sementara selama ${waitSec} detik.`
+          `Terlalu banyak percobaan gagal. Akun/IP dibatasi sementara selama ${waitSec} detik.`
         );
       } else {
-        // Uniform error message (Anti-Enumeration ASVS V2.2.2)
-        setErrorMessage(data.error || 'NIP/NPM atau kata sandi salah');
+        setErrorMessage(data.error || 'NIP/email atau kata sandi salah');
       }
     } catch {
       setErrorMessage('Terjadi gangguan jaringan. Silakan coba lagi.');
@@ -104,14 +95,12 @@ export default function LoginForm() {
 
   return (
     <div className="min-h-screen flex flex-col justify-between font-sans text-slate-800 antialiased selection:bg-sky-500 selection:text-white relative overflow-x-hidden">
-      {/* Fixed Fullscreen Background: Terkunci pada viewport sehingga saat di-scroll ke atas/bawah latar belakang tetap penuh dan tidak menampilkan warna biru polos */}
       <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none select-none bg-[#071933]">
         <img
-          src="/images/bg-poltekssn.jpg"
+          src={withBasePath('/images/bg-poltekssn.jpg')}
           alt="Latar Belakang Poltek SSN"
           className="w-full h-full object-cover object-right"
         />
-        {/* Dynamic Overlay: Pekat di kiri (agar form login terbaca tajam), Transparan di kanan (agar bendera Poltek SSN terlihat 100% jelas & berkibar) */}
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/80 via-slate-900/35 to-transparent pointer-events-none" />
         <div className="absolute inset-0 bg-slate-950/15 pointer-events-none" />
       </div>
@@ -149,33 +138,30 @@ export default function LoginForm() {
         </div>
       </header>
 
-      {/* Main Content: Kartu Login di Kiri agar Bendera Poltek SSN di Kanan Terlihat Sangat Jelas */}
+      {/* Main Content */}
       <main className="min-h-screen flex items-center justify-center lg:justify-start lg:pl-16 xl:pl-28 px-4 sm:px-6 py-20 relative z-10">
         <section className="w-full max-w-[430px] bg-white/95 backdrop-blur-md border border-white/80 shadow-[0_20px_50px_rgba(6,30,69,0.35)] rounded-2xl p-7 sm:p-8 transition-all my-auto">
-          {/* Card Header: Official Emblem & Institution Title */}
           <div className="flex items-center gap-3">
             <img
               alt="Logo Resmi Poltek SSN"
               className="w-11 h-11 object-contain shrink-0 drop-shadow-sm"
-              src="/images/logo-poltekssn.png"
+              src={withBasePath('/images/logo-poltekssn.png')}
             />
             <div className="flex flex-col">
-              <h2 className="text-xl font-bold text-[#0F172A] leading-tight">SIM-PKM</h2>
+              <h2 className="text-xl font-bold text-[#0F172A] leading-tight">SIM-PPM</h2>
               <p className="text-[10px] font-semibold tracking-wider text-slate-500 uppercase font-mono">
                 POLITEKNIK SIBER DAN SANDI NEGARA
               </p>
             </div>
           </div>
 
-          {/* Header Title & Subtitle */}
           <h1 className="text-2xl font-bold text-slate-900 mt-4 mb-0.5 tracking-tight">
             Masuk ke Portal
           </h1>
           <p className="text-xs text-slate-500 mb-6">
-            Masukkan NIP atau NPM dan kata sandi untuk mengakses sistem PKM
+            Masukkan NIP atau email institusi untuk mengakses layanan Penelitian &amp; PkM
           </p>
 
-          {/* Unified Error Banner (OWASP ASVS V2.2.2 Anti-Enumeration) */}
           {errorMessage && (
             <div
               className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5 text-xs text-red-700 animate-fade-in"
@@ -201,7 +187,6 @@ export default function LoginForm() {
             </div>
           )}
 
-          {/* Lockout Alert Banner (OWASP ASVS V2.2.1 Brute-Force Rate Limiting) */}
           {lockoutSecondsRemaining > 0 && (
             <div
               className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-xs text-amber-800"
@@ -231,16 +216,14 @@ export default function LoginForm() {
             </div>
           )}
 
-          {/* LoginForm */}
           <form className="space-y-4" id="loginForm" onSubmit={handleLoginSubmit}>
-            {/* Input Field: NIP / NPM */}
             <div>
               <label
                 className="block text-xs font-medium text-slate-700 mb-1.5"
                 htmlFor="identifier"
                 id="identifierLabel"
               >
-                Nomor Induk (NIP / NPM)
+                NIP atau Email Dinas
               </label>
               <div className="relative flex items-center">
                 <div className="absolute left-3.5 pointer-events-none text-slate-400">
@@ -263,7 +246,7 @@ export default function LoginForm() {
                   className="w-full pl-10 pr-3.5 py-2.5 text-xs sm:text-sm bg-white hover:bg-white focus:bg-white border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-100 rounded-xl outline-none text-slate-800 placeholder:text-slate-400 transition-all font-mono"
                   id="identifier"
                   name="identifier"
-                  placeholder="Masukkan NIP atau NPM Anda"
+                  placeholder="Masukkan NIP atau email @poltekssn.ac.id"
                   required
                   type="text"
                   value={identifier}
@@ -273,7 +256,6 @@ export default function LoginForm() {
               </div>
             </div>
 
-            {/* Input Field: Password with toggle */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-medium text-slate-700" htmlFor="password">
@@ -311,7 +293,7 @@ export default function LoginForm() {
                   className="w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm bg-white hover:bg-white focus:bg-white border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-100 rounded-xl outline-none text-slate-800 placeholder:text-slate-400 transition-all"
                   id="password"
                   name="password"
-                  placeholder="••••••••••••"
+                  placeholder="Minimal 12 karakter"
                   required
                   type={showPassword ? 'text' : 'password'}
                   value={password}
@@ -365,29 +347,6 @@ export default function LoginForm() {
               </div>
             </div>
 
-            {/* Shared-Device Session Hygiene (OWASP ASVS V3.2 & V3.3) */}
-            <div className="pt-1">
-              <label className="text-xs text-slate-700 flex items-start gap-2.5 cursor-pointer select-none">
-                <input
-                  className="w-4 h-4 mt-0.5 rounded text-sky-600 focus:ring-sky-500 border-slate-300"
-                  id="remember"
-                  name="remember"
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                />
-                <div className="flex flex-col">
-                  <span className="font-medium text-slate-700">
-                    Ingat sesi ini di perangkat ini
-                  </span>
-                  <span className="text-[11px] text-slate-400 leading-tight mt-0.5">
-                    Jangan aktifkan pada komputer laboratorium atau perangkat bersama.
-                  </span>
-                </div>
-              </label>
-            </div>
-
-            {/* CTA Submit Button */}
             <button
               className="w-full mt-3 py-3 px-4 bg-[#0F172A] hover:bg-slate-800 active:scale-[0.99] text-white font-semibold rounded-xl text-sm transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               id="submitBtn"
@@ -411,28 +370,20 @@ export default function LoginForm() {
             </button>
           </form>
 
-          {/* High-Contrast Card Footer */}
           <footer className="border-t border-slate-100 pt-5 mt-6 flex flex-col items-center gap-1.5 text-center">
             <div className="flex items-center justify-center gap-1 text-xs text-slate-600">
               <span>Belum memiliki akun?</span>
-              <a
-                className="text-sky-600 font-semibold hover:underline"
-                href="/register"
-              >
+              <Link className="text-sky-600 font-semibold hover:underline" href="/register">
                 Daftar Akun Baru
-              </a>
+              </Link>
             </div>
             <p className="text-[11px] text-slate-500 font-medium text-center">
-              Direktorat PPM Politeknik Siber dan Sandi Negara • 2026
+              Pusat PPM Politeknik Siber dan Sandi Negara • SOP 28/PS/09/2026
             </p>
-            <a className="text-[11px] text-sky-600 hover:underline text-center" href="#">
-              Butuh bantuan akun? Hubungi Admin PPM
-            </a>
           </footer>
         </section>
       </main>
 
-      {/* Non-Enumerating Password Recovery Modal (OWASP ASVS V2.5) */}
       {isForgotModalOpen && (
         <div
           className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
@@ -480,14 +431,14 @@ export default function LoginForm() {
               Pemulihan Kata Sandi
             </h3>
             <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-              Masukkan NIP atau NPM yang terdaftar. Jika akun terdaftar, tautan verifikasi
-              pemulihan akan dikirimkan ke email resmi dinas Poltek SSN Anda.
+              Masukkan NIP yang terdaftar. Apabila akun aktif, panduan pemulihan akan dikirimkan
+              ke email dinas Poltek SSN Anda.
             </p>
 
             {forgotSuccess ? (
               <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 leading-relaxed mb-4">
                 Instruksi pemulihan telah dikirim jika identitas terdaftar dalam sistem.
-                Silakan periksa kotak masuk atau folder spam email dinas Anda.
+                Silakan periksa kotak masuk email dinas Anda.
               </div>
             ) : (
               <form
@@ -502,12 +453,12 @@ export default function LoginForm() {
                     className="block text-xs font-medium text-slate-700 mb-1.5"
                     htmlFor="forgotIdentifier"
                   >
-                    NIP / NPM Pengguna
+                    NIP Pengguna
                   </label>
                   <input
                     className="w-full px-3.5 py-2.5 text-xs sm:text-sm border border-slate-200 focus:border-sky-500 focus:ring-2 focus:ring-sky-100 rounded-xl outline-none font-mono"
                     id="forgotIdentifier"
-                    placeholder="Contoh: 198503152010121001 atau 2120014"
+                    placeholder="Contoh: 198503152010121001"
                     required
                     type="text"
                     value={forgotIdentifier}
@@ -526,7 +477,7 @@ export default function LoginForm() {
                     className="flex-1 py-2.5 px-4 bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium rounded-xl shadow transition cursor-pointer"
                     type="submit"
                   >
-                    Kirim Tautan
+                    Kirim Instruksi
                   </button>
                 </div>
               </form>

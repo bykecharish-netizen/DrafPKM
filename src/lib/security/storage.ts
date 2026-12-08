@@ -20,70 +20,78 @@ export interface SavedFileInfo {
   fileSize: number;
 }
 
+const ALLOWED_SUBFOLDERS = new Set(['proposals', 'revisions', 'reports', 'admin']);
+export const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
 /**
- * Validasi ketat berkas PDF (Kontrol 1.5.1 - Anti-XXE & PDF Magic Bytes)
- * 1. Menolak format non-PDF (.xml, .docx, .xlsx, .txt, dll)
- * 2. Menolak berkas yang diganti namanya ke .pdf namun bukan PDF sah
- * 3. Memverifikasi 4 byte pertama %PDF (0x25 0x50 0x44 0x46)
- * 4. Memverifikasi MIME type application/pdf
+ * Validasi ketat berkas PDF sesuai OWASP ASVS Level 1 V5:
+ * 1. Ekstensi wajib .pdf
+ * 2. MIME type wajib application/pdf
+ * 3. Ukuran berkas maksimal 10 MB
+ * 4. Magic bytes 5 byte pertama wajib %PDF- (0x25 0x50 0x44 0x46 0x2D)
  */
 export function validatePdfFile(
   fileBuffer: Buffer | Uint8Array,
   fileName: string,
   mimeType?: string
 ): void {
-  // 1. Validasi Ekstensi
-  const ext = path.extname(fileName).toLowerCase();
+  if (!fileName || fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
+    throw new FileValidationError(
+      'Nama berkas tidak valid (mengandung karakter path traversal terlarang).',
+      400
+    );
+  }
+  const cleanName = path.basename(fileName);
+  const ext = path.extname(cleanName).toLowerCase();
   if (ext !== '.pdf') {
     throw new FileValidationError(
-      `Format ekstensi berkas '${ext}' tidak didukung. Hanya berkas PDF (.pdf) yang diizinkan.`,
+      `Format ekstensi berkas '${ext || '-'}' tidak didukung. Hanya berkas PDF (.pdf) yang diizinkan.`,
       415
     );
   }
 
-  // 2. Validasi MIME Type jika diberikan
   if (mimeType) {
     const cleanMime = mimeType.toLowerCase().split(';')[0].trim();
     if (cleanMime !== 'application/pdf') {
       throw new FileValidationError(
-        `Tipe media '${mimeType}' tidak didukung. Berkas wajib berupa 'application/pdf'.`,
+        `Tipe media '${cleanMime}' tidak didukung. Berkas wajib berupa 'application/pdf'.`,
         415
       );
     }
   }
 
-  // 3. Batas Ukuran (10MB)
-  const MAX_SIZE = 10 * 1024 * 1024;
-  if (fileBuffer.byteLength > MAX_SIZE) {
-    throw new FileValidationError('Ukuran berkas melebihi batas maksimal 10MB.', 400);
+  if (fileBuffer.byteLength > MAX_PDF_SIZE_BYTES) {
+    throw new FileValidationError('Ukuran berkas melebihi batas maksimal 10 MB.', 400);
   }
 
-  if (fileBuffer.byteLength < 4) {
+  if (fileBuffer.byteLength < 5) {
     throw new FileValidationError('Berkas PDF tidak valid atau kosong.', 400);
   }
 
-  // 4. Validasi Magic Bytes: 4 byte pertama wajib %PDF (0x25 0x50 0x44 0x46)
-  const bytes = Buffer.from(fileBuffer.slice(0, 4));
+  const bytes = Buffer.from(fileBuffer.slice(0, 5));
   const isPdfMagic =
     bytes[0] === 0x25 && // %
     bytes[1] === 0x50 && // P
     bytes[2] === 0x44 && // D
-    bytes[3] === 0x46;   // F
+    bytes[3] === 0x46 && // F
+    bytes[4] === 0x2d;   // -
 
   if (!isPdfMagic) {
     throw new FileValidationError(
-      'Format berkas rusak atau palsu. Magic bytes berkas bukan PDF yang sah (%PDF / 0x25 0x50 0x44 0x46).',
+      'Format berkas tidak valid. Magic bytes berkas wajib diawali %PDF- yang sah.',
       415
     );
   }
 }
 
+function sanitizeSubFolder(subFolder: string): string {
+  const clean = subFolder.replace(/[^a-zA-Z0-9_-]/g, '');
+  return ALLOWED_SUBFOLDERS.has(clean) ? clean : 'proposals';
+}
+
 /**
- * Validasi dan simpan file PDF ke penyimpanan lokal
- * Menerapkan standar keamanan:
- * 1. Ukuran maksimal 10MB
- * 2. Validasi magic bytes PDF (%PDF / 0x25 0x50 0x44 0x46)
- * 3. Sanitasi nama file acak untuk mencegah path traversal (CWE-22)
+ * Menyimpan berkas PDF ke penyimpanan privat (di luar public web root)
+ * dengan nama UUID v4 acak untuk mencegah Path Traversal (CWE-22).
  */
 export async function saveProposalFile(
   fileBuffer: Buffer | Uint8Array,
@@ -91,18 +99,18 @@ export async function saveProposalFile(
   subFolder = 'proposals',
   mimeType?: string
 ): Promise<SavedFileInfo> {
-  // Validasi ketat PDF
   validatePdfFile(fileBuffer, originalName, mimeType);
 
-  const fileExt = path.extname(originalName).toLowerCase() || '.pdf';
-  const safeFileName = `doc-${crypto.randomUUID()}${fileExt}`;
+  const safeFolder = sanitizeSubFolder(subFolder);
+  const safeFileName = `doc-${crypto.randomUUID()}.pdf`;
 
-  const baseDir =
+  const privateRoot = path.join(process.cwd(), '.storage', 'uploads');
+  const tempRoot = path.join(os.tmpdir(), 'sim-ppm-uploads');
+
+  let uploadDir =
     process.env.VERCEL === '1'
-      ? path.join(os.tmpdir(), 'sim-pkm-uploads', subFolder)
-      : path.join(process.cwd(), 'public', 'uploads', subFolder);
-
-  let uploadDir = baseDir;
+      ? path.join(tempRoot, safeFolder)
+      : path.join(privateRoot, safeFolder);
   let fullFilePath = path.join(uploadDir, safeFileName);
 
   try {
@@ -113,7 +121,7 @@ export async function saveProposalFile(
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') {
-      uploadDir = path.join(os.tmpdir(), 'sim-pkm-uploads', subFolder);
+      uploadDir = path.join(tempRoot, safeFolder);
       if (!fs.existsSync(/*turbopackIgnore: true*/ uploadDir)) {
         fs.mkdirSync(/*turbopackIgnore: true*/ uploadDir, { recursive: true });
       }
@@ -124,12 +132,49 @@ export async function saveProposalFile(
     }
   }
 
-  const fileUrl = `/uploads/${subFolder}/${safeFileName}`;
-
   return {
     fileName: safeFileName,
     filePath: fullFilePath,
-    fileUrl,
+    fileUrl: `/uploads/${safeFolder}/${safeFileName}`,
     fileSize: fileBuffer.byteLength,
   };
+}
+
+/**
+ * Mencari berkas tersimpan secara aman (anti-Path Traversal) dari jalur /uploads/<folder>/<uuid>.pdf.
+ */
+export async function readStoredProposalFile(fileUrl: string): Promise<Buffer | null> {
+  if (!fileUrl || !fileUrl.startsWith('/uploads/') || fileUrl.includes('..')) {
+    return null;
+  }
+
+  const parts = fileUrl.split('/').filter(Boolean);
+  if (parts.length !== 3 || parts[0] !== 'uploads') {
+    return null;
+  }
+
+  const folder = sanitizeSubFolder(parts[1]);
+  const baseName = path.basename(parts[2]);
+  if (!/^doc-[a-f0-9-]{36}\.pdf$/i.test(baseName)) {
+    return null;
+  }
+
+  const candidateDirs = [
+    path.join(process.cwd(), '.storage', 'uploads', folder),
+    path.join(os.tmpdir(), 'sim-ppm-uploads', folder),
+    path.join(process.cwd(), 'public', 'uploads', folder),
+  ];
+
+  for (const dir of candidateDirs) {
+    const resolvedDir = path.resolve(dir);
+    const candidatePath = path.resolve(resolvedDir, baseName);
+    if (!candidatePath.startsWith(resolvedDir + path.sep)) {
+      continue;
+    }
+    if (fs.existsSync(/*turbopackIgnore: true*/ candidatePath)) {
+      return fs.promises.readFile(/*turbopackIgnore: true*/ candidatePath);
+    }
+  }
+
+  return null;
 }

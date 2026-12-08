@@ -5,7 +5,7 @@ import {
   generateSignedDocumentToken,
   verifySignedDocumentToken,
 } from '@/services/documentService';
-import { directorBypassSchema, submitReviewSchema } from '@/lib/rbac/dto';
+import { direkturDisposisiSchema, dokumenAdminActionSchema, submitReviewSchema } from '@/lib/rbac/dto';
 import { hashPassword, verifyPassword } from '@/lib/auth/password';
 
 async function runReviewerDirekturTests() {
@@ -66,47 +66,63 @@ async function runReviewerDirekturTests() {
   const fakeVerified = verifySignedDocumentToken(fakeToken);
   assert(!fakeVerified.isValid, 'Signed Document Token: Token rusak/diubah ditolak otomatis');
 
-  // 4. Uji Aturan Reviewer: Password Wajib jika is_locked = true
-  const dummyPassword = 'Password123!#';
+  // 4. Uji Aturan Reviewer: Password Wajib jika isLocked = true
+  const dummyPassword = 'PoltekSSN#Ppm2026!';
   const hashedPw = await hashPassword(dummyPassword);
 
-  const isLockedWithoutPassword = false; // di API: if (is_locked && !password) -> reject
+  const validReviewPayload = submitReviewSchema.safeParse({
+    skorSubstansi: 85,
+    skorMetodologi: 80,
+    skorLuaran: 85,
+    rekomendasiHasil: 'DITERIMA',
+    catatanPenilaian: 'Metodologi dan kebaruan penelitian sangat baik sesuai RIP.',
+    isLocked: true,
+    password: dummyPassword,
+  });
   assert(
-    !isLockedWithoutPassword,
-    'Reviewer: Penguncian nilai wajib menyertakan kata sandi tanda tangan digital'
+    validReviewPayload.success,
+    'Reviewer: Skema submitReviewSchema menerima payload penilaian terkunci dengan password'
   );
 
-  const validPasswordCheck = await verifyPassword('Password123!#', hashedPw);
+  const validPasswordCheck = await verifyPassword('PoltekSSN#Ppm2026!', hashedPw);
   assert(validPasswordCheck, 'Reviewer: Password verifikasi cocok');
 
   const invalidPasswordCheck = await verifyPassword('SalahPassword', hashedPw);
   assert(!invalidPasswordCheck, 'Reviewer: Password salah ditolak (401)');
 
-  // 5. Uji Rekapitulasi Rata-rata Skor saat Seluruh Slot Terkunci
+  // 5. Uji Rekapitulasi Rata-rata Skor 3 Slot Pereviu
   const slotReviews = [
-    { slot: 1, skor: 80, is_locked: true },
-    { slot: 2, skor: 70, is_locked: true },
+    { slot: 1, skor: 80, isLocked: true },
+    { slot: 2, skor: 70, isLocked: true },
+    { slot: 3, skor: 75, isLocked: true },
   ];
-  const allLocked = slotReviews.every((r) => r.is_locked);
+  const allLocked = slotReviews.every((r) => r.isLocked);
   const avg = slotReviews.reduce((sum, r) => sum + r.skor, 0) / slotReviews.length;
-  assert(allLocked, 'Reviewer: Seluruh slot penelaah berhasil terkunci');
-  assert(avg === 75, 'Reviewer: Rata-rata skor 75 (>= 60 -> MENUNGGU_PENETAPAN)');
+  assert(allLocked, 'Reviewer: Seluruh 3 slot pereviu berhasil terkunci');
+  assert(avg === 75, 'Reviewer: Rata-rata skor 3 pereviu terhitung akurat (75)');
 
-  const lowReviews = [
-    { slot: 1, skor: 55, is_locked: true },
-    { slot: 2, skor: 53, is_locked: true },
-  ];
-  const avgLow = lowReviews.reduce((sum, r) => sum + r.skor, 0) / lowReviews.length;
-  assert(avgLow === 54, 'Reviewer: Rata-rata skor 54 (< 60 -> Status berubah ke REVISI)');
-
-  // 6. Uji Direktur Bypass: Validasi Alasan Tertulis Wajib (min 10 chars)
-  const emptyBypass = directorBypassSchema.safeParse({ alasan_bypass: 'pendek' });
-  assert(!emptyBypass.success, 'Direktur Bypass: Alasan < 10 karakter ditolak otomatis');
-
-  const validBypass = directorBypassSchema.safeParse({
-    alasan_bypass: 'Mandat percepatan riset pertahanan siber strategis BSSN 2026',
+  // 6. Uji Skema Disposisi Direktur & Dokumen Administrasi Akhir (Sprin / Kepdir)
+  const shortDisposisi = direkturDisposisiSchema.safeParse({
+    decision: 'SETUJUI_DISPOSISI',
+    catatan: 'ok',
+    password: dummyPassword,
   });
-  assert(validBypass.success, 'Direktur Bypass: Alasan kebijakan memadai diterima');
+  assert(!shortDisposisi.success, 'Direktur Disposisi: Catatan < 3 karakter ditolak otomatis');
+
+  const validDisposisi = direkturDisposisiSchema.safeParse({
+    decision: 'SETUJUI_DISPOSISI',
+    catatan: 'Disetujui untuk penyusunan Surat Perintah / Keputusan Direktur oleh Admin Umum PPM',
+    password: dummyPassword,
+  });
+  assert(validDisposisi.success, 'Direktur Disposisi: Catatan & konfirmasi kata sandi diterima');
+
+  const validAdminDoc = dokumenAdminActionSchema.safeParse({
+    action: 'SIGN_ADMIN_DOC',
+    nomorDokumenAdministrasi: 'Sprin/042/PoltekSSN/2026',
+    catatan: 'Dokumen Surat Perintah disahkan Direktur',
+    password: dummyPassword,
+  });
+  assert(validAdminDoc.success, 'Dokumen Admin: Pengesahan Surat Perintah / Kepdir valid');
 
   console.log(`\nHasil: ${passed} Passed, ${failed} Failed.`);
   if (failed > 0) process.exit(1);

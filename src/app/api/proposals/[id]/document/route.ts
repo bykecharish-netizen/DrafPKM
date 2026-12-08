@@ -1,170 +1,123 @@
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db/prisma';
-import { mockStore } from '@/lib/db/mockStore';
-import { requireRole } from '@/lib/rbac/requireRole';
-import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
-import { assertNoConflictOfInterest } from '@/lib/rbac/coiGuard';
+import { ProposalPhase, Role } from '@prisma/client';
+import { requireAuth } from '@/lib/rbac/requireRole';
+import { assertNoActorConflictOfInterest } from '@/lib/rbac/coiGuard';
+import {
+  NO_CACHE_HEADERS,
+  fetchScopedProposalOr404,
+} from '@/lib/rbac/proposalHelpers';
 import { generateSignedDocumentToken } from '@/services/documentService';
+import { readStoredProposalFile } from '@/lib/security/storage';
 import { logAuditEvent } from '@/lib/security/audit';
-import { Role } from '@prisma/client';
 
+/**
+ * GET /api/proposals/[id]/document
+ * Menyajikan berkas proposal/laporan secara aman (Anti-IDOR, CoI Guard, Blind Review,
+ * dan paksaan header Content-Disposition: attachment + X-Content-Type-Options: nosniff).
+ */
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-
-  const authResult = await requireRole(
-    request,
-    [
-      Role.REVIEWER,
-      Role.PENGUSUL,
-      Role.KAPRODI,
-      Role.KA_PPM,
-      Role.DIREKTUR,
-      Role.ADMIN,
-      Role.STAF_PPM,
-      Role.SEKRETARIS_PPM,
-    ],
-    `GET_DOCUMENT_${id}`
-  );
-
+  const authResult = await requireAuth(request, `GET_DOCUMENT_${id}`);
   if (!authResult.authorized) {
     return authResult.response;
   }
 
   const { user, session, activeRole, clientIp } = authResult;
-
-  // 1. Verifikasi Otorisasi Berkas Sisi Server (Anti-IDOR / BOLA)
-  const isAllowed = await assertProposalInScope(
-    id,
-    session,
-    'GET_PROPOSAL_DOCUMENT',
-    clientIp
-  );
-
-  if (!isAllowed) {
-    return NextResponse.json(
-      { error: 'Akses ditolak: Anda tidak memiliki wewenang atas berkas proposal ini' },
-      { status: 403 }
-    );
+  const scoped = await fetchScopedProposalOr404(id, session, 'GET_PROPOSAL_DOCUMENT', clientIp);
+  if (!scoped.ok) {
+    return scoped.response;
   }
 
-  // 1b. Pemeriksaan Anti-COI Berlapis untuk Akses Baca Pereviu (P07)
+  const { proposal } = scoped;
+
   if (activeRole === Role.REVIEWER) {
-    const coiCheck = await assertNoConflictOfInterest(id, user.id, user.id, clientIp);
+    const coiCheck = await assertNoActorConflictOfInterest(
+      proposal.id,
+      user.id,
+      Role.REVIEWER,
+      'GET_PROPOSAL_DOCUMENT',
+      clientIp
+    );
     if (coiCheck.hasConflict) {
       return NextResponse.json(
-        {
-          error: 'Akses baca dokumen ditolak akibat Konflik Kepentingan.',
-          details: coiCheck.reason,
-        },
-        { status: 403 }
+        { error: coiCheck.reason || 'Akses ditolak akibat Konflik Kepentingan.' },
+        { status: 403, headers: NO_CACHE_HEADERS }
       );
     }
   }
 
-  // 2. Ambil Proposal
-  let proposal: any = null;
-  try {
-    proposal = await prisma.proposal.findUnique({
-      where: { id },
-    });
-  } catch {
-    proposal = mockStore.proposals.find((p) => p.id === id);
-  }
-
-  if (!proposal) {
-    return NextResponse.json(
-      { error: 'Proposal tidak ditemukan' },
-      { status: 404 }
-    );
-  }
-
-  // 3. Aturan Blind Review (Perdir Poltek SSN No. 1/2025 & OWASP ASVS):
-  // Jika activeRole == REVIEWER dan tahap == PROPOSAL (FO-016/FO-019),
-  // gunakan sanitized_file_url (metadata & identitas disembunyikan / double-blind).
-  // Jika tahap == LAPORAN (FO-023/FO-018), identitas pengusul dibuka menggunakan file_url asli.
-  const isReviewer = activeRole === Role.REVIEWER;
-  const isBlindReview = isReviewer && proposal.tahap === 'PROPOSAL';
-
-  const effectiveFileUrl = isBlindReview
-    ? proposal.sanitized_file_url || proposal.file_url
-    : proposal.file_url;
-
-  // Bangkitkan signed document token untuk akses aman
-  const signedToken = generateSignedDocumentToken(
-    proposal.id,
-    user.id,
-    activeRole,
-    30 // 30 menit
-  );
-
-  // Catat akses pembacaan dokumen ke audit log
-  await logAuditEvent({
-    actor_id: user.id,
-    active_role: activeRole,
-    ip_address: clientIp,
-    action_type: isBlindReview ? 'ACCESS_DOCUMENT_BLIND_REVIEW' : 'ACCESS_DOCUMENT',
-    target_id: proposal.id,
-    status_code: 200,
-    details: `Pengguna ${user.nama_lengkap} mengakses dokumen proposal '${proposal.judul}'. Mode Blind Review: ${
-      isBlindReview ? 'AKTIF (Anonim)' : 'NON-AKTIF'
-    }.`,
-  });
-
   const { searchParams } = new URL(request.url);
-  const shouldRedirect = searchParams.get('redirect') === 'true';
+  const docKind = searchParams.get('kind'); // 'report' | 'proposal'
   const shouldDownload = searchParams.get('download') === 'true';
 
-  // Unduhan biner aman dengan header Content-Disposition: attachment & X-Content-Type-Options: nosniff (V5 Level 1)
-  if (shouldDownload && effectiveFileUrl && effectiveFileUrl.startsWith('/uploads/')) {
-    const cleanFileName = path.basename(effectiveFileUrl);
-    const subFolder = effectiveFileUrl.includes('/revisions/') ? 'revisions' : 'proposals';
-    const candidatePaths = [
-      path.join(os.tmpdir(), 'sim-pkm-uploads', subFolder, cleanFileName),
-      path.join(process.cwd(), 'public', 'uploads', subFolder, cleanFileName),
-    ];
+  const isBlindReview =
+    activeRole === Role.REVIEWER &&
+    proposal.fase !== ProposalPhase.FASE_5_ADMINISTRASI_DAN_PELAKSANAAN &&
+    proposal.fase !== ProposalPhase.FASE_6_PELAPORAN_DAN_PENGARSIPAN;
 
-    for (const candidate of candidatePaths) {
-      if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
-        const buffer = await fs.promises.readFile(/*turbopackIgnore: true*/ candidate);
-        const safeDownloadName = `proposal-${proposal.id.replace(/[^a-zA-Z0-9_-]/g, '')}.pdf`;
-        return new NextResponse(buffer, {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/pdf',
-            'Content-Disposition': `attachment; filename="${safeDownloadName}"`,
-            'X-Content-Type-Options': 'nosniff',
-            'Cache-Control': 'private, no-store, no-cache, must-revalidate',
-          },
-        });
-      }
-    }
+  let effectiveFileUrl = isBlindReview
+    ? proposal.sanitizedFileUrl || proposal.fileUrl
+    : proposal.fileUrl;
+
+  if (docKind === 'report' && !isBlindReview && proposal.laporanAkhirUrl) {
+    effectiveFileUrl = proposal.laporanAkhirUrl;
   }
 
-  if (shouldRedirect && effectiveFileUrl) {
-    return NextResponse.redirect(new URL(effectiveFileUrl, request.url));
+  const signedToken = generateSignedDocumentToken(proposal.id, user.id, activeRole, 30);
+
+  await logAuditEvent({
+    actorId: user.id,
+    activeRole,
+    action: isBlindReview ? 'ACCESS_DOCUMENT_BLIND_REVIEW' : 'ACCESS_DOCUMENT',
+    targetType: docKind === 'report' ? 'LAPORAN' : 'PROPOSAL',
+    targetId: proposal.id,
+    metadata: {
+      blindReview: isBlindReview,
+      docKind: docKind || 'proposal',
+    },
+    ipAddress: clientIp,
+  });
+
+  if (shouldDownload && effectiveFileUrl && effectiveFileUrl.startsWith('/uploads/')) {
+    const buffer = await readStoredProposalFile(effectiveFileUrl);
+    if (buffer) {
+      const safeId = proposal.id.replace(/[^a-zA-Z0-9_-]/g, '');
+      const downloadPrefix = docKind === 'report' ? 'laporan' : 'proposal';
+      return new NextResponse(new Uint8Array(buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${downloadPrefix}-${safeId}.pdf"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+        },
+      });
+    }
+
+    return NextResponse.json(
+      { error: 'Berkas fisik PDF belum tersedia di penyimpanan server.' },
+      { status: 404, headers: NO_CACHE_HEADERS }
+    );
   }
 
   return NextResponse.json(
     {
       success: true,
-      proposal_id: proposal.id,
+      proposalId: proposal.id,
       judul: proposal.judul,
-      tahap: proposal.tahap,
-      is_blind_review: isBlindReview,
-      document_url: effectiveFileUrl,
-      download_url: `/api/proposals/${proposal.id}/document?download=true`,
-      signed_token: signedToken,
-      access_notice: isBlindReview
-        ? 'Dokumen ini disajikan dalam mode Double-Blind Review (FO-016/FO-019). Seluruh metadata identitas pengusul telah dibersihkan.'
-        : 'Dokumen disajikan dalam mode identitas terbuka (Tahap Laporan FO-023/FO-018).',
+      fase: proposal.fase,
+      isBlindReview,
+      documentUrl: effectiveFileUrl,
+      downloadUrl: `/api/proposals/${proposal.id}/document?download=true${
+        docKind === 'report' ? '&kind=report' : ''
+      }`,
+      signedToken,
     },
     {
+      status: 200,
       headers: {
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'private, no-store, no-cache, must-revalidate',

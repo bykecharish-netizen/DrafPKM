@@ -1,16 +1,18 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { stripBasePath, withBasePath } from '@/lib/utils/basePath';
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
+const STATIC_PREFIXES = ['/_next/', '/public/', '/images/', '/uploads/'];
+const STATIC_EXTENSIONS = /\.(?:ico|png|jpg|jpeg|svg|webp|gif|css|js|map|woff2?|ttf|eot)$/i;
+
 /**
- * Membangun daftar putih (allowlist) Origin tepercaya untuk CORS & Anti-CSRF (Kontrol 3.4.2 & 3.5.1-3.5.3).
- * DILARANG menggunakan wildcard '*' pada endpoint yang membawa cookie sesi atau data sensitif.
+ * Membangun daftar putih Origin tepercaya untuk CORS & Anti-CSRF (ASVS V3 & V5).
  */
 function getTrustedOrigins(request: NextRequest): Set<string> {
   const allowed = new Set<string>([request.nextUrl.origin]);
 
-  // Dukung Host header aktual (berguna di belakang reverse proxy / Vercel production)
   const forwardedHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
   const forwardedProto =
     request.headers.get('x-forwarded-proto') ||
@@ -36,37 +38,46 @@ function getTrustedOrigins(request: NextRequest): Set<string> {
     try {
       allowed.add(new URL(raw).origin);
     } catch {
-      // Abaikan nilai env URL tidak valid
+      // Abaikan URL env tidak valid
     }
   }
 
   return allowed;
 }
 
-/**
- * Memeriksa apakah header Referer (jika dikirim oleh klien) berasal dari origin tepercaya.
- */
 function isRefererAllowed(referer: string | null, trustedOrigins: Set<string>): boolean {
-  if (!referer) return true;
+  if (!referer) return false;
   try {
-    const refOrigin = new URL(referer).origin;
-    return trustedOrigins.has(refOrigin);
+    return trustedOrigins.has(new URL(referer).origin);
   } catch {
     return false;
   }
 }
 
+function isStaticAssetPath(normalizedPath: string): boolean {
+  if (normalizedPath === '/favicon.ico' || normalizedPath === '/robots.txt') {
+    return true;
+  }
+  if (STATIC_PREFIXES.some((prefix) => normalizedPath.startsWith(prefix))) {
+    return true;
+  }
+  return STATIC_EXTENSIONS.test(normalizedPath);
+}
+
 /**
- * [Kontrol 2.3.1, 3.3.1, 3.4.2, 3.5.1-3.5.3]
- * Proxy Gerbang Pertama Sisi Server (Next.js 16 Server Boundary Guard):
- * 1. Pembatasan CORS allowlist tanpa wildcard '*' untuk seluruh /api/* dan /dashboard/*.
- * 2. Proteksi Anti-CSRF berlapis (Origin allowlist, Referer allowlist, Sec-Fetch-Site, & Content-Type)
- *    pada seluruh metode mutasi /api/*.
- * 3. Proteksi halaman /dashboard dan API terproteksi (/api/proposals, /api/reviews, /api/users, /api/admin, /api/auth/switch-role)
- *    terhadap permintaan tanpa cookie sesi (mendukung __Secure-session_token dan session_token).
+ * Proxy Batas Server Next.js 16:
+ * 1. Melewatkan aset statis (/_next, /public, /images, favicon) tanpa hambatan.
+ * 2. Menjaga rute /dashboard/** agar wajib memiliki cookie sesi (mendukung NEXT_PUBLIC_BASE_PATH).
+ * 3. Menegakkan CORS allowlist dan proteksi CSRF Origin/Referer pada seluruh endpoint mutasi /api/*.
  */
 export function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const normalizedPath = stripBasePath(request.nextUrl.pathname);
+
+  // 1. Jangan pernah blokir aset statis
+  if (isStaticAssetPath(normalizedPath)) {
+    return NextResponse.next();
+  }
+
   const sessionToken =
     request.cookies.get('__Secure-session_token')?.value ||
     request.cookies.get('session_token')?.value;
@@ -74,8 +85,8 @@ export function proxy(request: NextRequest) {
   const origin = request.headers.get('origin');
   const isOriginAllowed = origin ? trustedOrigins.has(origin) : true;
 
-  // 1. Proteksi Halaman Dasbor: blokir Origin asing & arahkan pengguna yang belum masuk ke gerbang utama (/)
-  if (pathname === '/dashboard' || pathname.startsWith('/dashboard/')) {
+  // 2. Proteksi Rute Dasbor (/dashboard dan /dashboard/**)
+  if (normalizedPath === '/dashboard' || normalizedPath.startsWith('/dashboard/')) {
     if (origin && !isOriginAllowed) {
       return NextResponse.json(
         { error: 'Akses lintas origin tidak diizinkan' },
@@ -90,7 +101,9 @@ export function proxy(request: NextRequest) {
     }
 
     if (!sessionToken) {
-      const gatewayUrl = new URL('/', request.url);
+      const gatewayUrl = request.nextUrl.clone();
+      gatewayUrl.pathname = request.nextUrl.basePath ? '/' : withBasePath('/');
+      gatewayUrl.search = '';
       return NextResponse.redirect(gatewayUrl);
     }
 
@@ -100,9 +113,8 @@ export function proxy(request: NextRequest) {
     return dashResponse;
   }
 
-  // 2. Pengamanan Lapisan HTTP untuk seluruh endpoint /api/* (CORS Allowlist & Anti-CSRF)
-  if (pathname.startsWith('/api/')) {
-    // 2a. Tolak Origin lintas domain di luar allowlist (Kontrol 3.4.2 & 3.5.1)
+  // 3. Proteksi CORS & Anti-CSRF seluruh endpoint /api/*
+  if (normalizedPath.startsWith('/api/')) {
     if (origin && !isOriginAllowed) {
       return NextResponse.json(
         { error: 'Akses lintas origin (CORS/CSRF) tidak diizinkan' },
@@ -117,7 +129,6 @@ export function proxy(request: NextRequest) {
       );
     }
 
-    // 2b. Tangani Preflight OPTIONS secara eksplisit hanya untuk origin terpercaya
     if (request.method === 'OPTIONS') {
       const preflightHeaders: Record<string, string> = {
         Vary: 'Origin',
@@ -132,7 +143,7 @@ export function proxy(request: NextRequest) {
       return new NextResponse(null, { status: 204, headers: preflightHeaders });
     }
 
-    // 2c. Anti-CSRF berlapis pada metode mutasi (Kontrol 3.5.1, 3.5.2, 3.5.3)
+    // Proteksi CSRF untuk seluruh endpoint mutasi (POST/PUT/PATCH/DELETE)
     if (MUTATING_METHODS.has(request.method)) {
       const secFetchSite = (request.headers.get('sec-fetch-site') || '').toLowerCase().trim();
       if (secFetchSite === 'cross-site') {
@@ -148,7 +159,6 @@ export function proxy(request: NextRequest) {
         );
       }
 
-      // Validasi Referer lintas situs saat header Referer dikirim (mitigasi CSRF tanpa Origin)
       const referer = request.headers.get('referer');
       if (referer && !isRefererAllowed(referer, trustedOrigins)) {
         return NextResponse.json(
@@ -163,9 +173,8 @@ export function proxy(request: NextRequest) {
         );
       }
 
-      // Tolak simple-request CSRF content-type (form-urlencoded / text/plain)
-      // dan tolak body ber-payload (content-length > 0) tanpa Content-Type yang sah
-      // (tetap izinkan POST ber-body kosong seperti /api/auth/logout yang mungkin diberi Transfer-Encoding oleh proxy Edge)
+      // Untuk browser fetch yang mengirim Sec-Fetch-Site/Mode tanpa Origin/Referer
+      // ataupun permintaan mutasi bertipe konten non-JSON/multipart:
       const contentType = (request.headers.get('content-type') || '').toLowerCase().trim();
       const contentLength = Number(request.headers.get('content-length') || '0');
       const isAllowedContentType =
@@ -187,13 +196,12 @@ export function proxy(request: NextRequest) {
       }
     }
 
-    // 3. Proteksi Endpoint API Terproteksi (Kontrol 2.3.1 - No Skipping Steps)
     const isProtectedApi =
-      pathname.startsWith('/api/proposals') ||
-      pathname.startsWith('/api/reviews') ||
-      pathname.startsWith('/api/users') ||
-      pathname.startsWith('/api/admin') ||
-      pathname.startsWith('/api/auth/switch-role');
+      normalizedPath.startsWith('/api/proposals') ||
+      normalizedPath.startsWith('/api/reviews') ||
+      normalizedPath.startsWith('/api/users') ||
+      normalizedPath.startsWith('/api/admin') ||
+      normalizedPath.startsWith('/api/auth/switch-role');
 
     if (isProtectedApi && !sessionToken) {
       return NextResponse.json(
@@ -223,8 +231,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/dashboard',
-    '/dashboard/:path*',
-    '/api/:path*',
+    '/((?!_next/static|_next/image|favicon.ico|images/|public/).*)',
   ],
 };

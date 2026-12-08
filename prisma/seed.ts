@@ -1,598 +1,882 @@
-import { PrismaClient, Role, VerificationStatus, AvailabilityStatus } from '@prisma/client';
-import bcrypt from 'bcryptjs';
+import {
+  PrismaClient,
+  Role,
+  VerificationStatus,
+  AvailabilityStatus,
+  JenisKegiatan,
+  JenisDokumenAdministrasi,
+  StatusAnggaranPok,
+  ProposalPhase,
+  ProposalStatus,
+  RevisionVerificationStatus,
+} from '@prisma/client';
+import { hashPassword } from '../src/lib/auth/password';
 
 const prisma = new PrismaClient();
 
+// Password demo >= 12 karakter, memenuhi standar OWASP ASVS L1
+const DEMO_PASSWORD = 'PoltekSSN#Ppm2026!';
+
+function addDays(base: Date, days: number): Date {
+  return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+interface MasterPegawaiSeed {
+  nip: string;
+  email: string;
+  namaLengkap: string;
+  gelar?: string | null;
+  prodi?: string | null;
+  jabatan: string;
+  kelompokKeilmuan?: string | null;
+  isDosen: boolean;
+  statusAktif: boolean;
+}
+
+interface UserSeedSpec {
+  nip: string;
+  noHp: string;
+  availabilityStatus?: AvailabilityStatus;
+  roles: Array<{
+    role: Role;
+    assignedByKey?: string;
+    skPenunjukan?: string | null;
+  }>;
+}
+
+async function upsertUserWithRoles(
+  spec: UserSeedSpec,
+  pegawai: MasterPegawaiSeed,
+  sharedPasswordHash: string,
+  resolvedUsersByNip: Record<string, { id: string }>
+) {
+  const user = await prisma.user.upsert({
+    where: { nip: spec.nip },
+    update: {
+      email: pegawai.email,
+      namaLengkap: pegawai.namaLengkap,
+      gelar: pegawai.gelar ?? null,
+      jabatan: pegawai.jabatan,
+      prodi: pegawai.prodi ?? null,
+      kelompokKeilmuan: pegawai.kelompokKeilmuan ?? null,
+      noHp: spec.noHp,
+      isActive: true,
+      verificationStatus: VerificationStatus.VERIFIED,
+      availabilityStatus: spec.availabilityStatus ?? AvailabilityStatus.AKTIF,
+    },
+    create: {
+      nip: spec.nip,
+      email: pegawai.email,
+      passwordHash: sharedPasswordHash,
+      namaLengkap: pegawai.namaLengkap,
+      gelar: pegawai.gelar ?? null,
+      jabatan: pegawai.jabatan,
+      prodi: pegawai.prodi ?? null,
+      kelompokKeilmuan: pegawai.kelompokKeilmuan ?? null,
+      noHp: spec.noHp,
+      isActive: true,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+      verificationStatus: VerificationStatus.VERIFIED,
+      availabilityStatus: spec.availabilityStatus ?? AvailabilityStatus.AKTIF,
+    },
+  });
+
+  for (const roleCfg of spec.roles) {
+    const assignerId = roleCfg.assignedByKey
+      ? resolvedUsersByNip[roleCfg.assignedByKey]?.id ?? null
+      : null;
+
+    await prisma.userRole.upsert({
+      where: {
+        userId_role: {
+          userId: user.id,
+          role: roleCfg.role,
+        },
+      },
+      update: {
+        isActive: true,
+        assignedBy: assignerId,
+        skPenunjukan: roleCfg.skPenunjukan ?? null,
+      },
+      create: {
+        userId: user.id,
+        role: roleCfg.role,
+        isActive: true,
+        assignedBy: assignerId,
+        skPenunjukan: roleCfg.skPenunjukan ?? null,
+      },
+    });
+  }
+
+  resolvedUsersByNip[spec.nip] = user;
+  return user;
+}
+
 async function main() {
-  console.log('🌱 Memulai proses seeding basis data SIM-PPM Poltek SSN...');
+  console.log('🌱 Memulai seeding basis data SIM-PPM Poltek SSN (SOP 28/PS/09/2026)...');
 
-  // Hash password default dengan cost 12
-  const defaultPassword = 'Password123!#';
-  const saltRounds = 12;
-  const passwordHash = await bcrypt.hash(defaultPassword, saltRounds);
+  // Hash password demo standar ASVS L1 (>= 12 karakter) memakai modul password.ts
+  const demoPasswordHash = await hashPassword(DEMO_PASSWORD);
 
-  // 1. Akun Dosen Multi-Peran (PENGUSUL, KAPRODI, REVIEWER)
-  const dosenMultiPeran = await prisma.user.upsert({
-    where: { nip_npm: '198503152010121001' },
-    update: {},
-    create: {
-      nip_npm: '198503152010121001',
-      email: 'budi.santoso@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Dr. Budi Santoso',
-      gelar: 'S.ST., M.Kom., Ph.D.',
-      prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Kriptografi Terapan',
-      kelas: null,
-      no_hp: '081234567890',
-      is_active: true,
-      roles: {
-        create: [
-          { role: Role.PENGUSUL },
-          { role: Role.KAPRODI },
-          { role: Role.REVIEWER },
-        ],
-      },
-    },
-  });
-
-  // 2. Akun Kepala Pusat PPM (KA_PPM)
-  const kaPpm = await prisma.user.upsert({
-    where: { nip_npm: '197801012003121002' },
-    update: {},
-    create: {
-      nip_npm: '197801012003121002',
-      email: 'ahmad.dahlan@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Dr. Ir. Ahmad Dahlan',
-      gelar: 'M.T.',
-      prodi: 'Rekayasa Keamanan Siber',
-      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
-      kelas: null,
-      no_hp: '081234567891',
-      is_active: true,
-      roles: {
-        create: [{ role: Role.KA_PPM }],
-      },
-    },
-  });
-
-  // 3. Akun Direktur (DIREKTUR)
-  const direktur = await prisma.user.upsert({
-    where: { nip_npm: '197205201998031001' },
-    update: {},
-    create: {
-      nip_npm: '197205201998031001',
+  // 1. Seed Referensi MasterPegawai (Sumber kebenaran identitas registrasi V1 & V2)
+  const masterPegawaiData: MasterPegawaiSeed[] = [
+    {
+      nip: '197205201998031001',
       email: 'hendra.kusuma@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Marsekal Pertama TNI Hendra Kusuma',
+      namaLengkap: 'Marsekal Pertama TNI Hendra Kusuma',
       gelar: 'S.Sos., M.Si.',
       prodi: 'Poltek SSN',
-      kelompok_keilmuan: 'Manajemen Pertahanan Siber',
-      kelas: null,
-      no_hp: '081234567892',
-      is_active: true,
-      roles: {
-        create: [{ role: Role.DIREKTUR }],
-      },
+      jabatan: 'Direktur Politeknik Siber dan Sandi Negara',
+      kelompokKeilmuan: 'Manajemen Pertahanan Siber',
+      isDosen: true,
+      statusAktif: true,
     },
-  });
-
-  // 4. Akun Admin Sistem (ADMIN)
-  const admin = await prisma.user.upsert({
-    where: { nip_npm: '199208142015031003' },
-    update: {},
-    create: {
-      nip_npm: '199208142015031003',
-      email: 'admin.ppm@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Rian Pratama',
+    {
+      nip: '197801012003121002',
+      email: 'ahmad.dahlan@poltekssn.ac.id',
+      namaLengkap: 'Dr. Ir. Ahmad Dahlan',
+      gelar: 'M.T.',
+      prodi: 'Pusat PPM',
+      jabatan: 'Kepala Pusat Penelitian dan Pengabdian kepada Masyarakat',
+      kelompokKeilmuan: 'Keamanan Jaringan & Sistem',
+      isDosen: true,
+      statusAktif: true,
+    },
+    {
+      nip: '198609182011012003',
+      email: 'dewi.anggraini@poltekssn.ac.id',
+      namaLengkap: 'Dr. Dewi Anggraini',
+      gelar: 'S.E., M.M.',
+      prodi: 'Rekayasa Kriptografi',
+      jabatan: 'Dosen / Sekretaris Pusat PPM',
+      kelompokKeilmuan: 'Tata Kelola & Penjaminan Mutu',
+      isDosen: true,
+      statusAktif: true,
+    },
+    {
+      nip: '198503152010121001',
+      email: 'budi.santoso@poltekssn.ac.id',
+      namaLengkap: 'Dr. Budi Santoso',
+      gelar: 'S.ST., M.Kom., Ph.D.',
+      prodi: 'Rekayasa Kriptografi',
+      jabatan: 'Ketua Program Studi Rekayasa Kriptografi',
+      kelompokKeilmuan: 'Kriptografi Terapan',
+      isDosen: true,
+      statusAktif: true,
+    },
+    {
+      nip: '198304212009122001',
+      email: 'ratna.wijaya@poltekssn.ac.id',
+      namaLengkap: 'Dr. Ratna Wijaya',
+      gelar: 'S.ST., M.T.',
+      prodi: 'Rekayasa Keamanan Siber',
+      jabatan: 'Ketua Program Studi Rekayasa Keamanan Siber',
+      kelompokKeilmuan: 'Keamanan Jaringan & Sistem',
+      isDosen: true,
+      statusAktif: true,
+    },
+    {
+      nip: '199305102016031004',
+      email: 'staf.data.ppm@poltekssn.ac.id',
+      namaLengkap: 'Andi Kurniawan',
+      gelar: 'S.ST.',
+      prodi: 'Pusat PPM',
+      jabatan: 'Pengolah Data dan Informasi Pusat PPM',
+      kelompokKeilmuan: 'Administrasi Sistem Informasi',
+      isDosen: false,
+      statusAktif: true,
+    },
+    {
+      nip: '199208142015031003',
+      email: 'admin.umum.ppm@poltekssn.ac.id',
+      namaLengkap: 'Rian Pratama',
       gelar: 'S.Kom.',
       prodi: 'Pusat PPM',
-      kelompok_keilmuan: 'Administrasi Sistem Informasi',
-      kelas: null,
-      no_hp: '081234567893',
-      is_active: true,
-      roles: {
-        create: [{ role: Role.ADMIN }],
-      },
+      jabatan: 'Pengadministrasi Umum Pusat PPM',
+      kelompokKeilmuan: 'Administrasi Persuratan & Tata Usaha',
+      isDosen: false,
+      statusAktif: true,
     },
-  });
-
-  // 5. Akun Reviewer Tambahan 1 (REVIEWER)
-  const reviewer1 = await prisma.user.upsert({
-    where: { nip_npm: '198207102008122001' },
-    update: {},
-    create: {
-      nip_npm: '198207102008122001',
+    {
+      nip: '198207102008122001',
       email: 'siti.aminah@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Dr. Siti Aminah',
+      namaLengkap: 'Dr. Siti Aminah',
       gelar: 'S.Si., M.Sc.',
       prodi: 'Rekayasa Perangkat Keras Kriptografi',
-      kelompok_keilmuan: 'Hardware Security & Embedded Systems',
-      kelas: null,
-      no_hp: '081234567894',
-      is_active: true,
-      roles: {
-        create: [{ role: Role.REVIEWER }],
-      },
+      jabatan: 'Lektor / Pereviu Internal PPM',
+      kelompokKeilmuan: 'Hardware Security & Embedded Systems',
+      isDosen: true,
+      statusAktif: true,
     },
-  });
-
-  // 6. Akun Reviewer Tambahan 2 (REVIEWER)
-  const reviewer2 = await prisma.user.upsert({
-    where: { nip_npm: '198811252014021002' },
-    update: {},
-    create: {
-      nip_npm: '198811252014021002',
+    {
+      nip: '198811252014021002',
       email: 'dedi.gunawan@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Dedi Gunawan',
+      namaLengkap: 'Dedi Gunawan',
       gelar: 'S.T., M.Eng.',
       prodi: 'Rekayasa Keamanan Siber',
-      kelompok_keilmuan: 'Forensik Digital & Analisis Malware',
-      kelas: null,
-      no_hp: '081234567895',
-      is_active: true,
-      roles: {
-        create: [{ role: Role.REVIEWER }],
-      },
+      jabatan: 'Lektor / Pereviu Internal PPM',
+      kelompokKeilmuan: 'Forensik Digital & Analisis Malware',
+      isDosen: true,
+      statusAktif: true,
     },
-  });
-
-  // 7. Akun Taruna Pengusul (PENGUSUL)
-  const taruna = await prisma.user.upsert({
-    where: { nip_npm: '222110045' },
-    update: {},
-    create: {
-      nip_npm: '222110045',
-      email: 'taruna.reza@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Reza Firmansyah',
-      gelar: null,
-      prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Kriptografi Terapan',
-      kelas: 'K-41',
-      no_hp: '081234567896',
-      is_active: true,
-      roles: {
-        create: [{ role: Role.PENGUSUL }],
-      },
-    },
-  });
-
-  // 7b. Akun Uji Tambahan Evidence Log Kelompok 1 (Aditif - Tanpa Menghapus Data Lama)
-  const kaprodiRks = await prisma.user.upsert({
-    where: { nip_npm: '198304212009122001' },
-    update: {},
-    create: {
-      nip_npm: '198304212009122001',
-      email: 'ratna.wijaya@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Dr. Ratna Wijaya',
-      gelar: 'S.ST., M.T.',
-      jabatan: 'Ketua Program Studi Rekayasa Keamanan Siber',
-      prodi: 'Rekayasa Keamanan Siber',
-      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
-      kelas: null,
-      no_hp: '081234567898',
-      is_active: true,
-      verification_status: VerificationStatus.VERIFIED,
-      availability_status: AvailabilityStatus.AKTIF,
-      roles: {
-        create: [
-          { role: Role.PENGUSUL },
-          { role: Role.KAPRODI },
-          { role: Role.REVIEWER },
-        ],
-      },
-    },
-  });
-
-  await prisma.user.upsert({
-    where: { nip_npm: '199305102016031004' },
-    update: {},
-    create: {
-      nip_npm: '199305102016031004',
-      email: 'staf.ppm@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Andi Kurniawan',
-      gelar: 'S.ST.',
-      jabatan: 'Staf Operasional Pusat PPM',
-      prodi: 'Pusat PPM',
-      kelompok_keilmuan: 'Administrasi Sistem Informasi',
-      kelas: null,
-      no_hp: '081234567899',
-      is_active: true,
-      verification_status: VerificationStatus.VERIFIED,
-      availability_status: AvailabilityStatus.AKTIF,
-      roles: {
-        create: [{ role: Role.STAF_PPM }],
-      },
-    },
-  });
-
-  await prisma.user.upsert({
-    where: { nip_npm: '198609182011012003' },
-    update: {},
-    create: {
-      nip_npm: '198609182011012003',
-      email: 'sekretaris.ppm@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Dewi Anggraini',
-      gelar: 'S.E., M.M.',
-      jabatan: 'Sekretaris Pusat PPM',
-      prodi: 'Pusat PPM',
-      kelompok_keilmuan: 'Tata Kelola & Penjaminan Mutu',
-      kelas: null,
-      no_hp: '081234567800',
-      is_active: true,
-      verification_status: VerificationStatus.VERIFIED,
-      availability_status: AvailabilityStatus.AKTIF,
-      roles: {
-        create: [{ role: Role.SEKRETARIS_PPM }],
-      },
-    },
-  });
-
-  await prisma.user.upsert({
-    where: { nip_npm: '198406152010121008' },
-    update: {},
-    create: {
-      nip_npm: '198406152010121008',
-      email: 'hendro.susilo@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Dr. Hendro Susilo',
-      gelar: 'S.ST., M.Kom.',
-      jabatan: 'Lektor (Tugas Belajar S3)',
-      prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Kriptografi Terapan',
-      kelas: null,
-      no_hp: '081234567801',
-      is_active: true,
-      verification_status: VerificationStatus.VERIFIED,
-      availability_status: AvailabilityStatus.TUGAS_BELAJAR,
-      roles: {
-        create: [{ role: Role.REVIEWER }, { role: Role.PENGUSUL }],
-      },
-    },
-  });
-
-  await prisma.user.upsert({
-    where: { nip_npm: '198109222006041003' },
-    update: {},
-    create: {
-      nip_npm: '198109222006041003',
+    {
+      nip: '198109222006041003',
       email: 'teguh.prakoso@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Dr. Teguh Prakoso',
+      namaLengkap: 'Dr. Teguh Prakoso',
       gelar: 'S.Si., M.T.',
-      jabatan: 'Lektor Kepala',
       prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Kriptografi Terapan',
-      kelas: null,
-      no_hp: '081234567802',
-      is_active: true,
-      verification_status: VerificationStatus.VERIFIED,
-      availability_status: AvailabilityStatus.AKTIF,
-      roles: {
-        create: [{ role: Role.REVIEWER }, { role: Role.PENGUSUL }],
-      },
+      jabatan: 'Lektor Kepala / Pereviu Internal PPM',
+      kelompokKeilmuan: 'Kriptografi Terapan',
+      isDosen: true,
+      statusAktif: true,
     },
-  });
-
-  const tarunaRks = await prisma.user.upsert({
-    where: { nip_npm: '222110088' },
-    update: {},
-    create: {
-      nip_npm: '222110088',
-      email: 'aditya.pratama@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Aditya Pratama',
-      gelar: null,
-      jabatan: 'Taruna Tingkat III',
-      prodi: 'Rekayasa Keamanan Siber',
-      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
-      kelas: 'K-42',
-      no_hp: '081234567897',
-      is_active: true,
-      verification_status: VerificationStatus.VERIFIED,
-      availability_status: AvailabilityStatus.AKTIF,
-      roles: {
-        create: [{ role: Role.PENGUSUL }],
-      },
+    {
+      nip: '198406152010121008',
+      email: 'hendro.susilo@poltekssn.ac.id',
+      namaLengkap: 'Dr. Hendro Susilo',
+      gelar: 'S.ST., M.Kom.',
+      prodi: 'Rekayasa Kriptografi',
+      jabatan: 'Lektor (Tugas Belajar S3)',
+      kelompokKeilmuan: 'Kriptografi Terapan',
+      isDosen: true,
+      statusAktif: true,
     },
-  });
-
-  await prisma.user.upsert({
-    where: { nip_npm: '198901012015011099' },
-    update: {},
-    create: {
-      nip_npm: '198901012015011099',
+    {
+      nip: '198901012015011099',
       email: 'farhan.prasetyo@poltekssn.ac.id',
-      password_hash: passwordHash,
-      nama_lengkap: 'Farhan Prasetyo',
+      namaLengkap: 'Farhan Prasetyo',
       gelar: 'S.ST., M.T.',
+      prodi: 'Rekayasa Keamanan Siber',
+      jabatan: 'Asisten Ahli / Dosen Pengusul',
+      kelompokKeilmuan: 'Forensik Digital & Analisis Malware',
+      isDosen: true,
+      statusAktif: true,
+    },
+    {
+      nip: '199004122017031005',
+      email: 'reza.firmansyah@poltekssn.ac.id',
+      namaLengkap: 'Dr. Reza Firmansyah',
+      gelar: 'S.ST., M.T.',
+      prodi: 'Rekayasa Kriptografi',
+      jabatan: 'Lektor / Dosen Pengusul',
+      kelompokKeilmuan: 'Kriptografi Terapan',
+      isDosen: true,
+      statusAktif: true,
+    },
+    // Pegawai aktif terdaftar di MasterPegawai namun belum registrasi akun User (untuk uji alur registrasi)
+    {
+      nip: '199103052018021007',
+      email: 'maya.kusuma@poltekssn.ac.id',
+      namaLengkap: 'Dr. Maya Kusuma',
+      gelar: 'S.Kom., M.Sc.',
+      prodi: 'Rekayasa Keamanan Siber',
       jabatan: 'Asisten Ahli',
-      prodi: 'Rekayasa Keamanan Siber',
-      kelompok_keilmuan: 'Forensik Digital & Analisis Malware',
-      kelas: null,
-      no_hp: '081234567803',
-      is_active: true,
-      verification_status: VerificationStatus.PENDING_VERIFICATION,
-      availability_status: AvailabilityStatus.AKTIF,
-      roles: {
-        create: [{ role: Role.PENGUSUL }, { role: Role.REVIEWER }],
-      },
+      kelompokKeilmuan: 'Keamanan Jaringan & Sistem',
+      isDosen: true,
+      statusAktif: true,
     },
-  });
+  ];
 
-  console.log('✅ Berhasil menyemai akun pengguna master (beserta multi-peran & akun uji Kelompok 1).');
+  const masterByNip: Record<string, MasterPegawaiSeed> = {};
+  for (const peg of masterPegawaiData) {
+    masterByNip[peg.nip] = peg;
+    await prisma.masterPegawai.upsert({
+      where: { nip: peg.nip },
+      update: {
+        email: peg.email,
+        namaLengkap: peg.namaLengkap,
+        gelar: peg.gelar ?? null,
+        prodi: peg.prodi ?? null,
+        jabatan: peg.jabatan,
+        kelompokKeilmuan: peg.kelompokKeilmuan ?? null,
+        isDosen: peg.isDosen,
+        statusAktif: peg.statusAktif,
+      },
+      create: {
+        nip: peg.nip,
+        email: peg.email,
+        namaLengkap: peg.namaLengkap,
+        gelar: peg.gelar ?? null,
+        prodi: peg.prodi ?? null,
+        jabatan: peg.jabatan,
+        kelompokKeilmuan: peg.kelompokKeilmuan ?? null,
+        isDosen: peg.isDosen,
+        statusAktif: peg.statusAktif,
+      },
+    });
+  }
+  console.log(`✅ MasterPegawai disemai secara idempoten (${masterPegawaiData.length} entitas).`);
 
-  // 8. Dummy Proposal 1: Tahap PROPOSAL (Sedang dinilai oleh Reviewer)
+  // 2. Seed Pengguna & Relasi Multi-Peran (8 Peran SOP)
+  const resolvedUsers: Record<string, { id: string }> = {};
+  const direkturNip = '197205201998031001';
+
+  const userSpecs: UserSeedSpec[] = [
+    // Direktur harus disemai lebih dahulu agar id-nya bisa direferensikan oleh assignedBy
+    {
+      nip: direkturNip,
+      noHp: '081234567892',
+      roles: [{ role: Role.DIREKTUR }],
+    },
+    // Kepala Pusat PPM
+    {
+      nip: '197801012003121002',
+      noHp: '081234567891',
+      roles: [{ role: Role.KAPUS_PPM }],
+    },
+    // Staf Pengolah Data & Informasi PPM
+    {
+      nip: '199305102016031004',
+      noHp: '081234567899',
+      roles: [{ role: Role.STAF_DATA_PPM }],
+    },
+    // Pengadministrasi Umum PPM
+    {
+      nip: '199208142015031003',
+      noHp: '081234567893',
+      roles: [{ role: Role.ADMIN_UMUM_PPM }],
+    },
+    // Akun Multi-Peran 1: PEMOHON + SEKRETARIS_PPM (ditunjuk Direktur dengan SK Penunjukan)
+    {
+      nip: '198609182011012003',
+      noHp: '081234567800',
+      roles: [
+        { role: Role.PEMOHON },
+        {
+          role: Role.SEKRETARIS_PPM,
+          assignedByKey: direkturNip,
+          skPenunjukan: 'SK-DIR/014/IX/2026',
+        },
+      ],
+    },
+    // Akun Multi-Peran 2a: PEMOHON + KAPRODI (Rekayasa Kriptografi)
+    {
+      nip: '198503152010121001',
+      noHp: '081234567890',
+      roles: [{ role: Role.PEMOHON }, { role: Role.KAPRODI }],
+    },
+    // Akun Multi-Peran 2b: PEMOHON + KAPRODI (Rekayasa Keamanan Siber)
+    {
+      nip: '198304212009122001',
+      noHp: '081234567898',
+      roles: [{ role: Role.PEMOHON }, { role: Role.KAPRODI }],
+    },
+    // Akun Multi-Peran 3a (Reviewer 1): PEMOHON + REVIEWER (ditunjuk Direktur)
+    {
+      nip: '198207102008122001',
+      noHp: '081234567894',
+      roles: [
+        { role: Role.PEMOHON },
+        {
+          role: Role.REVIEWER,
+          assignedByKey: direkturNip,
+          skPenunjukan: 'SK-DIR/015/IX/2026',
+        },
+      ],
+    },
+    // Akun Multi-Peran 3b (Reviewer 2): PEMOHON + REVIEWER (ditunjuk Direktur)
+    {
+      nip: '198811252014021002',
+      noHp: '081234567895',
+      roles: [
+        { role: Role.PEMOHON },
+        {
+          role: Role.REVIEWER,
+          assignedByKey: direkturNip,
+          skPenunjukan: 'SK-DIR/015/IX/2026',
+        },
+      ],
+    },
+    // Akun Multi-Peran 3c (Reviewer 3): PEMOHON + REVIEWER (ditunjuk Direktur)
+    {
+      nip: '198109222006041003',
+      noHp: '081234567802',
+      roles: [
+        { role: Role.PEMOHON },
+        {
+          role: Role.REVIEWER,
+          assignedByKey: direkturNip,
+          skPenunjukan: 'SK-DIR/015/IX/2026',
+        },
+      ],
+    },
+    // Reviewer 4 (Tugas Belajar - untuk verifikasi filter ketersediaan reviewer)
+    {
+      nip: '198406152010121008',
+      noHp: '081234567801',
+      availabilityStatus: AvailabilityStatus.TUGAS_BELAJAR,
+      roles: [
+        { role: Role.PEMOHON },
+        {
+          role: Role.REVIEWER,
+          assignedByKey: direkturNip,
+          skPenunjukan: 'SK-DIR/015/IX/2026',
+        },
+      ],
+    },
+    // Dosen Pemohon Murni 1
+    {
+      nip: '198901012015011099',
+      noHp: '081234567803',
+      roles: [{ role: Role.PEMOHON }],
+    },
+    // Dosen Pemohon Murni 2
+    {
+      nip: '199004122017031005',
+      noHp: '081234567896',
+      roles: [{ role: Role.PEMOHON }],
+    },
+  ];
+
+  for (const spec of userSpecs) {
+    await upsertUserWithRoles(spec, masterByNip[spec.nip], demoPasswordHash, resolvedUsers);
+  }
+
+  const direktur = resolvedUsers['197205201998031001'];
+  const kapusPpm = resolvedUsers['197801012003121002'];
+  const stafDataPpm = resolvedUsers['199305102016031004'];
+  const adminUmumPpm = resolvedUsers['199208142015031003'];
+  const sekretarisPpm = resolvedUsers['198609182011012003'];
+  const kaprodiRk = resolvedUsers['198503152010121001'];
+  const reviewer1 = resolvedUsers['198207102008122001'];
+  const reviewer2 = resolvedUsers['198811252014021002'];
+  const reviewer3 = resolvedUsers['198109222006041003'];
+  const pemohonRks = resolvedUsers['198901012015011099'];
+  const pemohonRk = resolvedUsers['199004122017031005'];
+
+  console.log('✅ Akun pengguna (8 peran SOP + >= 3 Reviewer + >= 3 Multi-Peran) berhasil disemai.');
+
+  const baseNow = new Date('2026-09-15T08:00:00Z');
+
+  // 3. Proposal 1 (PENELITIAN): Fase 3 DALAM_PROSES_REVIU (tepat 3 Pereviu Internal, SLA 10 hari)
   const proposal1 = await prisma.proposal.upsert({
-    where: { no_agenda: 'AG-2026-001' },
+    where: { nomorProposal: 'PRP-PEN-2026-001' },
     update: {},
     create: {
-      no_agenda: 'AG-2026-001',
-      no_registrasi: 'PL-2026-RK-001',
-      judul: 'Implementasi Skema Enkripsi Homomorfik pada Protokol Pertukaran Kunci Berbasis Kisi (Lattice-Based Cryptography)',
-      skema: 'Penelitian Dosen Pemula (PDP)',
-      tahap: 'PROPOSAL',
-      status: 'PENILAIAN_REVIEWER',
-      ketua_id: dosenMultiPeran.id,
+      nomorProposal: 'PRP-PEN-2026-001',
+      judul:
+        'Implementasi Skema Enkripsi Homomorfik pada Protokol Pertukaran Kunci Berbasis Kisi (Lattice-Based Cryptography)',
+      jenisKegiatan: JenisKegiatan.PENELITIAN,
+      skema: 'Penelitian Terapan Internal Poltek SSN',
+      tahunAnggaran: 2026,
+      fase: ProposalPhase.FASE_3_REVIU_DAN_REVISI,
+      status: ProposalStatus.DALAM_PROSES_REVIU,
+      pemohonId: pemohonRk.id,
       prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Kriptografi Terapan',
-      file_url: 'https://storage.poltekssn.ac.id/proposals/prop-2026-001.pdf',
-      sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/sanitized-prop-2026-001.pdf',
-      skor_rata_rata: null,
-      is_bypass: false,
-      alasan_bypass: null,
-      members: {
-        create: [
-          {
-            user_id: taruna.id,
-            peran_tim: 'Anggota Taruna',
-          },
-        ],
-      },
-      reviews: {
-        create: [
-          {
-            reviewer_id: reviewer1.id,
-            reviewer_slot: 1,
-            skor: 82.5,
-            catatan: 'Metodologi penelitian berbasis kisi sangat mutakhir. Perjelas parameter benchmark hardware.',
-            is_locked: false,
-          },
-          {
-            reviewer_id: reviewer2.id,
-            reviewer_slot: 2,
-            skor: 78.0,
-            catatan: 'Kesesuaian roadmap penelitian prodi Kriptografi sangat kuat. Luaran target paten/jurnal terukur.',
-            is_locked: false,
-          },
-        ],
-      },
+      kelompokKeilmuan: 'Kriptografi Terapan',
+      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pen-2026-001.pdf',
+      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pen-2026-001.pdf',
+      izinPrinsipAtasan: true,
+      izinPrinsipNomor: 'IP-RK/021/IX/2026',
+      kesesuaianRipRipkm: true,
+      catatanKaprodi: 'Tema selaras dengan RIP Poltek SSN bidang Kriptografi Pasca-Kuantum.',
+      kelengkapanBerkasValid: true,
+      catatanKelengkapan: 'Seluruh dokumen administrasi awal dan RAB lengkap.',
+      statusAnggaranPok: StatusAnggaranPok.TERSEDIA,
+      paguAnggaran: 45000000,
+      catatanAnggaranPok: 'Tersedia pada MAK 525119 POK Pusat PPM TA 2026.',
+      slaReviuMulaiAt: baseNow,
+      slaReviuBatasAt: addDays(baseNow, 10),
     },
   });
 
-  // 9. Dummy Proposal 2: Tahap LAPORAN (Sudah selesai dinilai dan disetujui)
+  // Anggota Proposal 1 (Dr. Budi Santoso ikut sebagai anggota -> uji CoI Guard jika ditinjau)
+  await prisma.proposalMember.upsert({
+    where: {
+      proposalId_userId: {
+        proposalId: proposal1.id,
+        userId: kaprodiRk.id,
+      },
+    },
+    update: {},
+    create: {
+      proposalId: proposal1.id,
+      userId: kaprodiRk.id,
+      peranTim: 'Anggota Peneliti',
+    },
+  });
+
+  // Tepat 3 Pereviu Internal untuk Proposal 1
+  const prop1Reviewers = [
+    {
+      reviewerId: reviewer1.id,
+      slot: 1,
+      skorSubstansi: 84,
+      skorMetodologi: 82,
+      skorLuaran: 80,
+      skorTotal: 82.0,
+      rekomendasiHasil: 'DITERIMA',
+      catatanPenilaian:
+        'Metodologi penelitian berbasis kisi sangat mutakhir. Perjelas parameter benchmark hardware.',
+      isLocked: true,
+      submittedAt: addDays(baseNow, 3),
+    },
+    {
+      reviewerId: reviewer2.id,
+      slot: 2,
+      skorSubstansi: 80,
+      skorMetodologi: 78,
+      skorLuaran: 76,
+      skorTotal: 78.2,
+      rekomendasiHasil: 'DITERIMA',
+      catatanPenilaian:
+        'Kesesuaian roadmap penelitian prodi Kriptografi kuat dan target luaran jurnal SINTA 2 terukur.',
+      isLocked: true,
+      submittedAt: addDays(baseNow, 4),
+    },
+    {
+      reviewerId: reviewer3.id,
+      slot: 3,
+      skorSubstansi: null,
+      skorMetodologi: null,
+      skorLuaran: null,
+      skorTotal: null,
+      rekomendasiHasil: null,
+      catatanPenilaian: null,
+      isLocked: false,
+      submittedAt: null,
+    },
+  ];
+
+  for (const rev of prop1Reviewers) {
+    await prisma.proposalReviewer.upsert({
+      where: {
+        proposalId_reviewerId: {
+          proposalId: proposal1.id,
+          reviewerId: rev.reviewerId,
+        },
+      },
+      update: {},
+      create: {
+        proposalId: proposal1.id,
+        reviewerId: rev.reviewerId,
+        reviewerSlot: rev.slot,
+        skPenunjukan: 'SK-DIR/015/IX/2026',
+        skorSubstansi: rev.skorSubstansi,
+        skorMetodologi: rev.skorMetodologi,
+        skorLuaran: rev.skorLuaran,
+        skorTotal: rev.skorTotal,
+        rekomendasiHasil: rev.rekomendasiHasil,
+        catatanPenilaian: rev.catatanPenilaian,
+        formPenilaianPayload: rev.skorTotal
+          ? {
+              kriteriaSubstansi: rev.skorSubstansi,
+              kriteriaMetodologi: rev.skorMetodologi,
+              kriteriaLuaran: rev.skorLuaran,
+            }
+          : undefined,
+        isLocked: rev.isLocked,
+        submittedAt: rev.submittedAt,
+        statusVerifikasiRevisi: RevisionVerificationStatus.BELUM_DIVERIFIKASI,
+      },
+    });
+  }
+
+  // 4. Proposal 2 (PENGABDIAN_MASYARAKAT): Fase 6 DIARSIPKAN (dokumen akhir Kepdir)
   const proposal2 = await prisma.proposal.upsert({
-    where: { no_agenda: 'AG-2025-089' },
+    where: { nomorProposal: 'PRP-PKM-2026-002' },
     update: {},
     create: {
-      no_agenda: 'AG-2025-089',
-      no_registrasi: 'OK-PK-2025-RK-012',
-      judul: 'Analisis Ketahanan Protokol Otentikasi Lightweight IoT Terhadap Serangan Side-Channel DPA',
-      skema: 'Penelitian Terapan (PT)',
-      tahap: 'LAPORAN',
-      status: 'DISETUJUI',
-      ketua_id: taruna.id,
-      prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Hardware Security & Embedded Systems',
-      file_url: 'https://storage.poltekssn.ac.id/laporan/lap-2025-089.pdf',
-      sanitized_file_url: 'https://storage.poltekssn.ac.id/laporan/sanitized-lap-2025-089.pdf',
-      skor_rata_rata: 85.5,
-      is_bypass: false,
-      alasan_bypass: null,
-      members: {
-        create: [
-          {
-            user_id: dosenMultiPeran.id,
-            peran_tim: 'Dosen Pembimbing',
-          },
-        ],
-      },
-      reviews: {
-        create: [
-          {
-            reviewer_id: reviewer1.id,
-            reviewer_slot: 1,
-            skor: 86.0,
-            catatan: 'Laporan pengujian side-channel sangat komprehensif. Hasil uji lab memenuhi standar.',
-            is_locked: true,
-            submitted_at: new Date('2025-11-20T10:00:00Z'),
-          },
-          {
-            reviewer_id: reviewer2.id,
-            reviewer_slot: 2,
-            skor: 85.0,
-            catatan: 'Hasil analisis sinyal DPA valid dan luaran publikasi SINTA 2 telah tercapai.',
-            is_locked: true,
-            submitted_at: new Date('2025-11-21T14:30:00Z'),
-          },
-        ],
-      },
-    },
-  });
-
-  // 10. Dummy Proposal 3: Tahap PROPOSAL - Status MENUNGGU_VALIDASI_PRODI
-  // Untuk pengujian Validasi CPL oleh Kaprodi
-  await prisma.proposal.upsert({
-    where: { no_agenda: 'AGD-2026-003' },
-    update: {},
-    create: {
-      no_agenda: 'AGD-2026-003',
-      no_registrasi: null,
-      judul: 'Sistem Deteksi Intrusi Berbasis Deep Learning pada Arsitektur SCADA Gardu Induk',
-      skema: 'PKM-KC',
-      tahap: 'PROPOSAL',
-      status: 'MENUNGGU_VALIDASI_PRODI',
-      ketua_id: taruna.id,
-      prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
-      file_url: 'https://storage.poltekssn.ac.id/proposals/prop-scada.pdf',
-      sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/prop-scada.pdf',
-      skor_rata_rata: null,
-      is_bypass: false,
-      members: {
-        create: [
-          {
-            user_id: dosenMultiPeran.id,
-            peran_tim: 'Dosen Pembimbing',
-          },
-        ],
-      },
-    },
-  });
-
-  // 11. Dummy Proposal 4: Tahap PROPOSAL - Status REVISI (Skor < 60)
-  // Untuk pengujian Unggah Revisi Pengusul
-  await prisma.proposal.upsert({
-    where: { no_agenda: 'AGD-2026-004' },
-    update: {},
-    create: {
-      no_agenda: 'AGD-2026-004',
-      no_registrasi: 'OK-PRP-2026-0007',
-      judul: 'Platform Audit Kerentanan Smart Contract Otomatis Berbasis Static Bytecode Analysis',
-      skema: 'PKM-KC',
-      tahap: 'PROPOSAL',
-      status: 'REVISI',
-      ketua_id: taruna.id,
-      prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Forensik Digital & Analisis Malware',
-      file_url: 'https://storage.poltekssn.ac.id/proposals/prop-smartcontract.pdf',
-      sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/prop-smartcontract.pdf',
-      skor_rata_rata: 54.5,
-      is_bypass: false,
-      members: {
-        create: [
-          {
-            user_id: dosenMultiPeran.id,
-            peran_tim: 'Dosen Pembimbing',
-          },
-        ],
-      },
-      reviews: {
-        create: [
-          {
-            reviewer_id: reviewer1.id,
-            reviewer_slot: 1,
-            skor: 55.0,
-            catatan: 'Kajian formal verification belum tajam. Perbaiki metodologi bytecode disassembler.',
-            is_locked: true,
-          },
-          {
-            reviewer_id: reviewer2.id,
-            reviewer_slot: 2,
-            skor: 54.0,
-            catatan: 'Perlu pengujian benchmark gas cost dan pembuktian soundness teorema.',
-            is_locked: true,
-          },
-        ],
-      },
-    },
-  });
-
-  // 12. Dummy Proposal 5: Tahap PROPOSAL - Status MENUNGGU_REGISTRASI_PPM
-  // Untuk pengujian Terbitkan No. Registrasi dan Tunjuk Reviewer oleh Ka. PPM
-  await prisma.proposal.upsert({
-    where: { no_agenda: 'AGD-2026-005' },
-    update: {},
-    create: {
-      no_agenda: 'AGD-2026-005',
-      no_registrasi: null,
-      judul: 'Rancang Bangun Hardware Security Token Berbasis ESP32 untuk Pengamanan Desa Digital',
-      skema: 'PKM-PI',
-      tahap: 'PROPOSAL',
-      status: 'MENUNGGU_REGISTRASI_PPM',
-      ketua_id: dosenMultiPeran.id,
-      prodi: 'Rekayasa Kriptografi',
-      kelompok_keilmuan: 'Kriptografi Terapan',
-      file_url: 'https://storage.poltekssn.ac.id/proposals/prop-esp32.pdf',
-      sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/prop-esp32.pdf',
-      skor_rata_rata: null,
-      is_bypass: false,
-      members: {
-        create: [
-          {
-            user_id: taruna.id,
-            peran_tim: 'Anggota Taruna',
-          },
-        ],
-      },
-    },
-  });
-
-  // 12b. Dummy Proposal 6: Lintas Prodi (Rekayasa Keamanan Siber) untuk Pengujian Scope Kaprodi 403
-  await prisma.proposal.upsert({
-    where: { no_agenda: 'AGD-2026-006' },
-    update: {},
-    create: {
-      no_agenda: 'AGD-2026-006',
-      no_registrasi: null,
-      judul: 'Otomatisasi Threat Hunting Berbasis eBPF pada Infrastruktur Cloud Pemerintah',
-      skema: 'PKM-RE',
-      tahap: 'PROPOSAL',
-      status: 'MENUNGGU_VALIDASI_PRODI',
-      ketua_id: tarunaRks.id,
+      nomorProposal: 'PRP-PKM-2026-002',
+      judul:
+        'Pendampingan Keamanan Infrastruktur Siber dan Literasi Sandi pada Pemerintah Desa Digital Kabupaten Bogor',
+      jenisKegiatan: JenisKegiatan.PENGABDIAN_MASYARAKAT,
+      skema: 'PkM Kemitraan Masyarakat Poltek SSN',
+      tahunAnggaran: 2026,
+      fase: ProposalPhase.FASE_6_PELAPORAN_DAN_PENGARSIPAN,
+      status: ProposalStatus.DIARSIPKAN,
+      pemohonId: pemohonRks.id,
       prodi: 'Rekayasa Keamanan Siber',
-      kelompok_keilmuan: 'Keamanan Jaringan & Sistem',
-      file_url: 'https://storage.poltekssn.ac.id/proposals/prop-ebpf-rks.pdf',
-      sanitized_file_url: 'https://storage.poltekssn.ac.id/proposals/prop-ebpf-rks.pdf',
-      skor_rata_rata: null,
-      is_bypass: false,
-      members: {
-        create: [
-          {
-            user_id: kaprodiRks.id,
-            peran_tim: 'Dosen Pembimbing',
-          },
-        ],
-      },
+      kelompokKeilmuan: 'Keamanan Jaringan & Sistem',
+      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pkm-2026-002.pdf',
+      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pkm-2026-002.pdf',
+      laporanAkhirUrl: 'https://storage.poltekssn.ac.id/laporan/lap-pkm-2026-002.pdf',
+      izinPrinsipAtasan: true,
+      izinPrinsipNomor: 'IP-RKS/008/III/2026',
+      kesesuaianRipRipkm: true,
+      catatanKaprodi: 'Sesuai dengan RIPKM Poltek SSN klaster Penguatan Keamanan Siber Daerah.',
+      kelengkapanBerkasValid: true,
+      catatanKelengkapan: 'Berkas proposal dan surat kesediaan mitra desa lengkap.',
+      statusAnggaranPok: StatusAnggaranPok.TERSEDIA,
+      paguAnggaran: 30000000,
+      catatanAnggaranPok: 'Didanai POK PkM TA 2026.',
+      skorRataRata: 86.0,
+      nomorNotaDinas: 'ND-PPM/010/2026',
+      notaDinasUrl: 'https://storage.poltekssn.ac.id/admin/nd-ppm-010-2026.pdf',
+      tteNotaDinasAt: new Date('2026-03-10T09:00:00Z'),
+      disposisiDirekturCatatan: 'Disetujui untuk dilaksanakan sesuai jadwal POK.',
+      disposisiDirekturAt: new Date('2026-03-12T10:30:00Z'),
+      jenisDokumenAdministrasi: JenisDokumenAdministrasi.KEPUTUSAN_DIREKTUR,
+      nomorDokumenAdministrasi: 'KEPDIR-PPM/012/2026',
+      dokumenAdministrasiUrl: 'https://storage.poltekssn.ac.id/admin/kepdir-ppm-012-2026.pdf',
+      pengesahanDirekturAt: new Date('2026-03-15T14:00:00Z'),
+      slaReviuMulaiAt: new Date('2026-02-20T08:00:00Z'),
+      slaReviuBatasAt: new Date('2026-03-02T08:00:00Z'),
+      slaPelaksanaanMulaiAt: new Date('2026-03-16T00:00:00Z'),
+      slaPelaksanaanBatasAt: new Date('2026-09-12T00:00:00Z'),
+      slaLaporanMulaiAt: new Date('2026-09-12T00:00:00Z'),
+      slaLaporanBatasAt: new Date('2026-09-14T00:00:00Z'),
+      diarsipkanAt: new Date('2026-09-14T15:00:00Z'),
     },
   });
 
-  // 13. Audit Log inisial untuk penelusuran aktivitas
-  await prisma.auditLog.createMany({
-    data: [
-      {
-        timestamp_utc: new Date(),
-        actor_id: admin.id,
-        active_role: 'ADMIN',
-        ip_address: '127.0.0.1',
-        action_type: 'SYSTEM_SEED',
-        target_id: 'SYSTEM_INIT',
-        status_code: '200',
-        details: 'Initial database seeding for SIM-PPM Poltek SSN with 7 users and 2 dummy proposals completed.',
+  const prop2ReviewerIds = [reviewer1.id, reviewer2.id, reviewer3.id];
+  for (let i = 0; i < prop2ReviewerIds.length; i++) {
+    await prisma.proposalReviewer.upsert({
+      where: {
+        proposalId_reviewerId: {
+          proposalId: proposal2.id,
+          reviewerId: prop2ReviewerIds[i],
+        },
       },
-      {
-        timestamp_utc: new Date(),
-        actor_id: kaPpm.id,
-        active_role: 'KA_PPM',
-        ip_address: '127.0.0.1',
-        action_type: 'NOMOR_AGENDA_ASSIGNED',
-        target_id: proposal1.id,
-        status_code: '200',
-        details: 'Penerbitan Nomor Agenda AG-2026-001 dan Nomor Registrasi PL-2026-RK-001.',
+      update: {},
+      create: {
+        proposalId: proposal2.id,
+        reviewerId: prop2ReviewerIds[i],
+        reviewerSlot: i + 1,
+        skPenunjukan: 'SK-DIR/015/IX/2026',
+        skorSubstansi: 86,
+        skorMetodologi: 85,
+        skorLuaran: 87,
+        skorTotal: 86.0,
+        rekomendasiHasil: 'DITERIMA',
+        catatanPenilaian: 'Program pengabdian terukur dan berdampak langsung pada tata kelola keamanan desa.',
+        isLocked: true,
+        submittedAt: new Date('2026-03-01T11:00:00Z'),
+        statusVerifikasiRevisi: RevisionVerificationStatus.DISETUJUI,
+        catatanVerifikasiRevisi: 'Revisi minor jadwal kegiatan telah sesuai.',
+        verifiedRevisiAt: new Date('2026-03-04T09:30:00Z'),
       },
-    ],
+    });
+  }
+
+  // 5. Proposal 3 (PENELITIAN): Fase 2 MENUNGGU_PENUNJUKAN_REVIEWER
+  // Ketua = reviewer1 (Dr. Siti Aminah) untuk menguji CoI Guard agar reviewer1 dikecualikan saat Kapus menunjuk 3 pereviu!
+  const proposal3 = await prisma.proposal.upsert({
+    where: { nomorProposal: 'PRP-PEN-2026-003' },
+    update: {},
+    create: {
+      nomorProposal: 'PRP-PEN-2026-003',
+      judul:
+        'Analisis Ketahanan Implementasi Hardware Security Module Berbasis FPGA Terhadap Side-Channel DPA',
+      jenisKegiatan: JenisKegiatan.PENELITIAN,
+      skema: 'Penelitian Dasar Keamanan Perangkat Keras',
+      tahunAnggaran: 2026,
+      fase: ProposalPhase.FASE_2_ANGGARAN_DAN_PENUGASAN_REVIU,
+      status: ProposalStatus.MENUNGGU_PENUNJUKAN_REVIEWER,
+      pemohonId: reviewer1.id,
+      prodi: 'Rekayasa Perangkat Keras Kriptografi',
+      kelompokKeilmuan: 'Hardware Security & Embedded Systems',
+      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pen-2026-003.pdf',
+      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pen-2026-003.pdf',
+      izinPrinsipAtasan: true,
+      izinPrinsipNomor: 'IP-RPKK/004/IX/2026',
+      kesesuaianRipRipkm: true,
+      catatanKaprodi: 'Selaras dengan RIP riset keamanan perangkat keras.',
+      kelengkapanBerkasValid: true,
+      catatanKelengkapan: 'Kelengkapan administrasi dan surat izin prinsip valid.',
+      statusAnggaranPok: StatusAnggaranPok.TERSEDIA,
+      paguAnggaran: 55000000,
+      catatanAnggaranPok: 'Anggaran laboratorium FPGA tersedia di POK.',
+    },
   });
 
-  console.log('✅ Berhasil menyemai 2 data proposal (tahap PROPOSAL & LAPORAN) beserta rekam audit log.');
-  console.log('🎉 Seeding basis data SIM-PPM selesai dengan sukses!');
+  // 6. Proposal 4 (PENGABDIAN_MASYARAKAT): Fase 1 MENUNGGU_VALIDASI_KAPRODI
+  await prisma.proposal.upsert({
+    where: { nomorProposal: 'PRP-PKM-2026-004' },
+    update: {},
+    create: {
+      nomorProposal: 'PRP-PKM-2026-004',
+      judul:
+        'Pelatihan Tanggap Insiden Siber dan Hardening Server Bagi Tim CSIRT Pemerintah Daerah',
+      jenisKegiatan: JenisKegiatan.PENGABDIAN_MASYARAKAT,
+      skema: 'PkM Penguatan CSIRT Daerah',
+      tahunAnggaran: 2026,
+      fase: ProposalPhase.FASE_1_PENGAJUAN_DAN_VALIDASI,
+      status: ProposalStatus.MENUNGGU_VALIDASI_KAPRODI,
+      pemohonId: pemohonRks.id,
+      prodi: 'Rekayasa Keamanan Siber',
+      kelompokKeilmuan: 'Keamanan Jaringan & Sistem',
+      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pkm-2026-004.pdf',
+      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pkm-2026-004.pdf',
+      izinPrinsipAtasan: true,
+      izinPrinsipNomor: 'IP-RKS/019/IX/2026',
+    },
+  });
+
+  // 7. Proposal 5 (PENELITIAN): Fase 3 REVISI_HASIL_REVIU (SLA revisi 3 hari)
+  const proposal5 = await prisma.proposal.upsert({
+    where: { nomorProposal: 'PRP-PEN-2026-005' },
+    update: {},
+    create: {
+      nomorProposal: 'PRP-PEN-2026-005',
+      judul:
+        'Deteksi Anomali Lalu Lintas Terenkripsi pada Infrastruktur SCADA Gardu Induk Menggunakan eBPF',
+      jenisKegiatan: JenisKegiatan.PENELITIAN,
+      skema: 'Penelitian Kolaborasi Keamanan Sistem',
+      tahunAnggaran: 2026,
+      fase: ProposalPhase.FASE_3_REVIU_DAN_REVISI,
+      status: ProposalStatus.REVISI_HASIL_REVIU,
+      pemohonId: pemohonRk.id,
+      prodi: 'Rekayasa Kriptografi',
+      kelompokKeilmuan: 'Kriptografi Terapan',
+      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pen-2026-005.pdf',
+      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pen-2026-005.pdf',
+      izinPrinsipAtasan: true,
+      izinPrinsipNomor: 'IP-RK/030/IX/2026',
+      kesesuaianRipRipkm: true,
+      kelengkapanBerkasValid: true,
+      statusAnggaranPok: StatusAnggaranPok.TERSEDIA,
+      paguAnggaran: 40000000,
+      skorRataRata: 67.0,
+      slaReviuMulaiAt: addDays(baseNow, -12),
+      slaReviuBatasAt: addDays(baseNow, -2),
+      slaRevisiMulaiAt: baseNow,
+      slaRevisiBatasAt: addDays(baseNow, 3),
+    },
+  });
+
+  // 3 Pereviu untuk Proposal 5 yang menyarankan revisi
+  const prop5Reviewers = [reviewer1.id, reviewer2.id, reviewer3.id];
+  for (let i = 0; i < prop5Reviewers.length; i++) {
+    await prisma.proposalReviewer.upsert({
+      where: {
+        proposalId_reviewerId: {
+          proposalId: proposal5.id,
+          reviewerId: prop5Reviewers[i],
+        },
+      },
+      update: {},
+      create: {
+        proposalId: proposal5.id,
+        reviewerId: prop5Reviewers[i],
+        reviewerSlot: i + 1,
+        skPenunjukan: 'SK-DIR/015/IX/2026',
+        skorSubstansi: 68,
+        skorMetodologi: 66,
+        skorLuaran: 67,
+        skorTotal: 67.0,
+        rekomendasiHasil: 'REVISI',
+        catatanPenilaian:
+          'Perlu pendalaman skenario pengujian isolasi jaringan SCADA dan penyelarasan RAB.',
+        isLocked: true,
+        submittedAt: addDays(baseNow, -3),
+        statusVerifikasiRevisi: RevisionVerificationStatus.BELUM_DIVERIFIKASI,
+      },
+    });
+  }
+
+  // 8. Seed 4 Pencatatan Wajib SOP & Event Otorisasi pada AuditLog secara idempoten
+  const auditSeeds = [
+    {
+      id: '00000000-0000-4000-8000-000000000001',
+      actorId: stafDataPpm.id,
+      activeRole: Role.STAF_DATA_PPM,
+      action: 'SOP_PENCATATAN_PROPOSAL',
+      targetType: 'PROPOSAL',
+      targetId: proposal1.id,
+      fromStatus: ProposalStatus.MENUNGGU_VERIFIKASI_KELENGKAPAN,
+      toStatus: ProposalStatus.MENUNGGU_CEK_ANGGARAN_POK,
+      metadata: {
+        nomorProposal: 'PRP-PEN-2026-001',
+        jenisKegiatan: JenisKegiatan.PENELITIAN,
+        catatan: 'Rekap dan penomoran proposal Penelitian selesai.',
+      },
+      ipAddress: '127.0.0.1',
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000002',
+      actorId: sekretarisPpm.id,
+      activeRole: Role.SEKRETARIS_PPM,
+      action: 'SOP_PENCATATAN_HASIL_REVIU',
+      targetType: 'HASIL_REVIU',
+      targetId: proposal5.id,
+      fromStatus: ProposalStatus.DALAM_PROSES_REVIU,
+      toStatus: ProposalStatus.REVISI_HASIL_REVIU,
+      metadata: {
+        nomorProposal: 'PRP-PEN-2026-005',
+        jumlahReviewer: 3,
+        skorRataRata: 67.0,
+      },
+      ipAddress: '127.0.0.1',
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000003',
+      actorId: adminUmumPpm.id,
+      activeRole: Role.ADMIN_UMUM_PPM,
+      action: 'SOP_PENCATATAN_DOKUMEN_ADMINISTRASI',
+      targetType: 'DOKUMEN_ADMINISTRASI',
+      targetId: proposal2.id,
+      fromStatus: ProposalStatus.MENUNGGU_PENGESAHAN_DIREKTUR,
+      toStatus: ProposalStatus.DALAM_PELAKSANAAN,
+      metadata: {
+        nomorNotaDinas: 'ND-PPM/010/2026',
+        jenisDokumenAdministrasi: JenisDokumenAdministrasi.KEPUTUSAN_DIREKTUR,
+        nomorDokumenAdministrasi: 'KEPDIR-PPM/012/2026',
+      },
+      ipAddress: '127.0.0.1',
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000004',
+      actorId: stafDataPpm.id,
+      activeRole: Role.STAF_DATA_PPM,
+      action: 'SOP_PENCATATAN_LAPORAN',
+      targetType: 'LAPORAN',
+      targetId: proposal2.id,
+      fromStatus: ProposalStatus.MENUNGGU_VERIFIKASI_LAPORAN,
+      toStatus: ProposalStatus.DIARSIPKAN,
+      metadata: {
+        nomorProposal: 'PRP-PKM-2026-002',
+        arsipLengkap: true,
+      },
+      ipAddress: '127.0.0.1',
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000005',
+      actorId: kapusPpm.id,
+      activeRole: Role.KAPUS_PPM,
+      action: 'SOP_REVIEWER_ASSIGNMENT_INFO',
+      targetType: 'PROPOSAL',
+      targetId: proposal3.id,
+      fromStatus: ProposalStatus.MENUNGGU_CEK_ANGGARAN_POK,
+      toStatus: ProposalStatus.MENUNGGU_PENUNJUKAN_REVIEWER,
+      metadata: {
+        nomorProposal: 'PRP-PEN-2026-003',
+        pemohonNip: '198207102008122001',
+        coiNote: 'Pemohon merangkap REVIEWER; harus dikecualikan oleh CoI Guard.',
+      },
+      ipAddress: '127.0.0.1',
+    },
+    {
+      id: '00000000-0000-4000-8000-000000000006',
+      actorId: direktur.id,
+      activeRole: Role.DIREKTUR,
+      action: 'ROLE_APPOINTMENT_SK_SEED',
+      targetType: 'USER_ROLE',
+      targetId: sekretarisPpm.id,
+      fromStatus: null,
+      toStatus: 'ACTIVE',
+      metadata: {
+        skPenunjukan: 'SK-DIR/014/IX/2026',
+        assignedRole: Role.SEKRETARIS_PPM,
+      },
+      ipAddress: '127.0.0.1',
+    },
+  ];
+
+  for (const log of auditSeeds) {
+    await prisma.auditLog.upsert({
+      where: { id: log.id },
+      update: {},
+      create: log,
+    });
+  }
+
+  console.log(
+    `✅ Proposal SOP (${[proposal1.nomorProposal, proposal2.nomorProposal, proposal3.nomorProposal, 'PRP-PKM-2026-004', proposal5.nomorProposal].join(', ')}) & 4 pencatatan wajib AuditLog berhasil disemai.`
+  );
+  console.log('🎉 Seeding basis data SIM-PPM Poltek SSN (SOP 28/PS/09/2026) selesai!');
 }
 
 main()

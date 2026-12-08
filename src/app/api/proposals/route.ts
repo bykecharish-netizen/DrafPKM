@@ -1,520 +1,332 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  JenisKegiatan,
+  ProposalPhase,
+  ProposalStatus,
+  Role,
+} from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { mockStore } from '@/lib/db/mockStore';
-import { requireRole } from '@/lib/rbac/requireRole';
+import { requireAuth, requireRole } from '@/lib/rbac/requireRole';
 import { getProposalScopeFilter } from '@/lib/rbac/scopeFilter';
-import { sanitizeProposalListDto } from '@/lib/rbac/dto';
+import {
+  createProposalSchema,
+  sanitizeProposalDto,
+  sanitizeProposalListDto,
+} from '@/lib/rbac/dto';
+import {
+  NO_CACHE_HEADERS,
+  PROPOSAL_DETAIL_INCLUDE,
+} from '@/lib/rbac/proposalHelpers';
 import { saveProposalFile, FileValidationError } from '@/lib/security/storage';
-import { sanitizePlainText, isSafeUrl } from '@/lib/security/sanitization';
-import { logAuditEvent, extractClientIp } from '@/lib/security/audit';
-import { Role } from '@prisma/client';
-import crypto from 'crypto';
+import { createSanitizedProposalFile } from '@/services/documentService';
+import { sanitizePlainText } from '@/lib/security/sanitization';
+import { logAuditEvent } from '@/lib/security/audit';
+
+function categorizeProposalForRole(status: ProposalStatus, activeRole: Role): 'PENDING' | 'IN_PROGRESS' | 'DONE' {
+  if (status === ProposalStatus.DIARSIPKAN || status === ProposalStatus.DITOLAK) {
+    return 'DONE';
+  }
+
+  const pendingByRole: Record<Role, Set<ProposalStatus>> = {
+    [Role.PEMOHON]: new Set<ProposalStatus>([
+      ProposalStatus.DRAFT,
+      ProposalStatus.DIKEMBALIKAN_KAPRODI,
+      ProposalStatus.DIKEMBALIKAN_KELENGKAPAN,
+      ProposalStatus.DIKEMBALIKAN_ANGGARAN_POK,
+      ProposalStatus.REVISI_HASIL_REVIU,
+      ProposalStatus.DIKEMBALIKAN_DISPOSISI_DIREKTUR,
+      ProposalStatus.DALAM_PELAKSANAAN,
+    ]),
+    [Role.KAPRODI]: new Set<ProposalStatus>([ProposalStatus.MENUNGGU_VALIDASI_KAPRODI]),
+    [Role.STAF_DATA_PPM]: new Set<ProposalStatus>([
+      ProposalStatus.MENUNGGU_VERIFIKASI_KELENGKAPAN,
+      ProposalStatus.MENUNGGU_VERIFIKASI_LAPORAN,
+    ]),
+    [Role.SEKRETARIS_PPM]: new Set<ProposalStatus>([
+      ProposalStatus.MENUNGGU_CEK_ANGGARAN_POK,
+      ProposalStatus.MENUNGGU_KOORDINASI_HASIL_REVIU,
+    ]),
+    [Role.KAPUS_PPM]: new Set<ProposalStatus>([
+      ProposalStatus.MENUNGGU_PENUNJUKAN_REVIEWER,
+      ProposalStatus.MENUNGGU_TTE_NOTA_DINAS,
+      ProposalStatus.MENUNGGU_PEMERIKSAAN_DOKUMEN_ADMIN,
+    ]),
+    [Role.ADMIN_UMUM_PPM]: new Set<ProposalStatus>([
+      ProposalStatus.MENUNGGU_DRAF_NOTA_DINAS,
+      ProposalStatus.DIKEMBALIKAN_NOTA_DINAS,
+      ProposalStatus.MENUNGGU_DRAF_DOKUMEN_ADMIN,
+      ProposalStatus.DIKEMBALIKAN_DOKUMEN_ADMIN,
+    ]),
+    [Role.REVIEWER]: new Set<ProposalStatus>([
+      ProposalStatus.DALAM_PROSES_REVIU,
+      ProposalStatus.MENUNGGU_VERIFIKASI_REVISI,
+    ]),
+    [Role.DIREKTUR]: new Set<ProposalStatus>([
+      ProposalStatus.MENUNGGU_DISPOSISI_DIREKTUR,
+      ProposalStatus.MENUNGGU_PENGESAHAN_DIREKTUR,
+    ]),
+  };
+
+  if (pendingByRole[activeRole]?.has(status)) {
+    return 'PENDING';
+  }
+
+  return activeRole === Role.KAPRODI || activeRole === Role.REVIEWER ? 'DONE' : 'IN_PROGRESS';
+}
 
 /**
  * GET /api/proposals
- * Mengembalikan daftar proposal sesuai scopeFilter dan response DTO peran aktif,
- * beserta ringkasan metrik untuk 3 kartu statistik (Menunggu Tindakan, Sedang Diproses, Selesai).
+ * Mengembalikan daftar proposal yang disaring secara ketat di server berdasarkan activeRole.
  */
 export async function GET(request: NextRequest) {
-  const authResult = await requireRole(
-    request,
-    [
-      Role.PENGUSUL,
-      Role.KAPRODI,
-      Role.KA_PPM,
-      Role.REVIEWER,
-      Role.DIREKTUR,
-      Role.ADMIN,
-      Role.STAF_PPM,
-      Role.SEKRETARIS_PPM,
-    ],
-    'GET_PROPOSALS_LIST'
-  );
-
+  const authResult = await requireAuth(request, 'LIST_PROPOSALS');
   if (!authResult.authorized) {
     return authResult.response;
   }
 
-  const { session, user, activeRole } = authResult;
+  const { user, session, activeRole } = authResult;
+  const { searchParams } = new URL(request.url);
+  const jenisParam = searchParams.get('jenisKegiatan');
+  const statusParam = searchParams.get('status');
 
-  // Terapkan ScopeFilter server-side (Anti-IDOR / BOLA)
-  const whereScope = getProposalScopeFilter(session);
-
-  let proposals: any[] = [];
-  try {
-    proposals = await prisma.proposal.findMany({
-      where: whereScope,
-      include: {
-        ketua: {
-          select: {
-            id: true,
-            nip_npm: true,
-            nama_lengkap: true,
-            gelar: true,
-            jabatan: true,
-            email: true,
-            prodi: true,
-          },
-        },
-        members: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                nip_npm: true,
-                nama_lengkap: true,
-                gelar: true,
-                email: true,
-                prodi: true,
-              },
-            },
-          },
-        },
-        reviews: {
-          include: {
-            reviewer: {
-              select: {
-                id: true,
-                nama_lengkap: true,
-                gelar: true,
-              },
-            },
-          },
-          orderBy: {
-            reviewer_slot: 'asc',
-          },
-        },
-      },
-      orderBy: {
-        created_at: 'desc',
-      },
-    });
-  } catch {
-    // Fallback in-memory mock store
-    const filteredMock = mockStore.proposals.filter((p) => {
-      if (activeRole === Role.PENGUSUL) {
-        return p.ketua_id === user.id || p.members.some((m) => m.user_id === user.id);
-      }
-      if (activeRole === Role.KAPRODI) {
-        return p.prodi === user.prodi;
-      }
-      if (activeRole === Role.REVIEWER) {
-        const isAssigned = p.reviews.some((r) => r.reviewer_id === user.id);
-        const hasCoi =
-          p.ketua_id === user.id || p.members.some((m) => m.user_id === user.id);
-        return isAssigned && !hasCoi;
-      }
-      return true; // KA_PPM, DIREKTUR, ADMIN, STAF_PPM, SEKRETARIS_PPM
-    });
-
-    proposals = filteredMock.map((p) => {
-      const ketuaUser = mockStore.users.find((u) => u.id === p.ketua_id);
-      return {
-        ...p,
-        ketua: ketuaUser
-          ? {
-              id: ketuaUser.id,
-              nip_npm: ketuaUser.nip_npm,
-              nama_lengkap: ketuaUser.nama_lengkap,
-              gelar: ketuaUser.gelar,
-              jabatan: ketuaUser.jabatan,
-              email: ketuaUser.email,
-              prodi: ketuaUser.prodi,
-            }
-          : null,
-        members: p.members.map((m) => {
-          const mUser = mockStore.users.find((u) => u.id === m.user_id);
-          return {
-            ...m,
-            user: mUser
-              ? {
-                  id: mUser.id,
-                  nip_npm: mUser.nip_npm,
-                  nama_lengkap: mUser.nama_lengkap,
-                  gelar: mUser.gelar,
-                  email: mUser.email,
-                  prodi: mUser.prodi,
-                }
-              : null,
-          };
-        }),
-        reviews: p.reviews.map((r) => {
-          const revUser = mockStore.users.find((u) => u.id === r.reviewer_id);
-          return {
-            ...r,
-            reviewer: revUser
-              ? {
-                  id: revUser.id,
-                  nama_lengkap: revUser.nama_lengkap,
-                  gelar: revUser.gelar,
-                }
-              : null,
-          };
-        }),
-      };
-    });
+  const extraWhere: Record<string, unknown> = {};
+  if (
+    jenisParam &&
+    Object.values(JenisKegiatan).includes(jenisParam as JenisKegiatan)
+  ) {
+    extraWhere.jenisKegiatan = jenisParam as JenisKegiatan;
+  }
+  if (
+    statusParam &&
+    Object.values(ProposalStatus).includes(statusParam as ProposalStatus)
+  ) {
+    extraWhere.status = statusParam as ProposalStatus;
   }
 
-  // Defense-in-depth COI filter pada pembacaan daftar untuk peran REVIEWER (P07)
-  if (activeRole === Role.REVIEWER) {
-    proposals = proposals.filter((p) => {
-      const isKetua = p.ketua_id === user.id || (p.ketua?.nip_npm && p.ketua.nip_npm === user.nip_npm);
-      const isMember = (p.members || []).some(
-        (m: any) => m.user_id === user.id || (m.user?.nip_npm && m.user.nip_npm === user.nip_npm)
-      );
-      return !isKetua && !isMember;
-    });
-  }
+  const whereClause = getProposalScopeFilter(session, extraWhere);
 
-  // Hitung metrik 3 kartu statistik sesuai konteks peran aktif
+  const proposals = await prisma.proposal.findMany({
+    where: whereClause,
+    include: PROPOSAL_DETAIL_INCLUDE,
+    orderBy: { createdAt: 'desc' },
+  });
+
   let countPending = 0;
   let countInProgress = 0;
   let countDone = 0;
 
-  const categorizedProposals = proposals.map((prop) => {
-    let category: 'PENDING' | 'IN_PROGRESS' | 'DONE' = 'IN_PROGRESS';
-
-    switch (activeRole) {
-      case Role.PENGUSUL:
-        if (prop.status === 'REVISI' || prop.status === 'DRAFT') {
-          category = 'PENDING';
-        } else if (['DISETUJUI', 'SELESAI', 'DITOLAK'].includes(prop.status)) {
-          category = 'DONE';
-        } else {
-          category = 'IN_PROGRESS';
-        }
-        break;
-
-      case Role.KAPRODI:
-        if (prop.status === 'MENUNGGU_VALIDASI_PRODI') {
-          category = 'PENDING';
-        } else if (['DISETUJUI', 'SELESAI', 'DITOLAK'].includes(prop.status)) {
-          category = 'DONE';
-        } else {
-          category = 'IN_PROGRESS';
-        }
-        break;
-
-      case Role.KA_PPM:
-        if (
-          prop.status === 'MENUNGGU_REGISTRASI_PPM' ||
-          !prop.no_registrasi ||
-          prop.reviews.length === 0
-        ) {
-          category = 'PENDING';
-        } else if (['DISETUJUI', 'SELESAI', 'DITOLAK'].includes(prop.status)) {
-          category = 'DONE';
-        } else {
-          category = 'IN_PROGRESS';
-        }
-        break;
-
-      case Role.REVIEWER:
-        const userReview = prop.reviews.find((r: any) => r.reviewer_id === user.id);
-        if (userReview && !userReview.is_locked) {
-          category = 'PENDING';
-        } else if (prop.status === 'DISETUJUI' || (userReview && userReview.is_locked)) {
-          category = 'DONE';
-        } else {
-          category = 'IN_PROGRESS';
-        }
-        break;
-
-      case Role.STAF_PPM:
-        if (
-          prop.status === 'MENUNGGU_REGISTRASI_PPM' ||
-          !prop.no_registrasi ||
-          prop.status === 'REVISI'
-        ) {
-          category = 'PENDING';
-        } else if (['DISETUJUI', 'SELESAI', 'DITOLAK'].includes(prop.status)) {
-          category = 'DONE';
-        } else {
-          category = 'IN_PROGRESS';
-        }
-        break;
-
-      case Role.DIREKTUR:
-        if (prop.status === 'MENUNGGU_PENETAPAN') {
-          category = 'PENDING';
-        } else if (['DISETUJUI', 'SELESAI'].includes(prop.status)) {
-          category = 'DONE';
-        } else {
-          category = 'IN_PROGRESS';
-        }
-        break;
-
-      default:
-        if (['DRAFT', 'MENUNGGU_VALIDASI_PRODI', 'REVISI'].includes(prop.status)) {
-          category = 'PENDING';
-        } else if (['DISETUJUI', 'SELESAI'].includes(prop.status)) {
-          category = 'DONE';
-        } else {
-          category = 'IN_PROGRESS';
-        }
-        break;
-    }
-
+  const categories = proposals.map((prop) => {
+    const category = categorizeProposalForRole(prop.status, activeRole);
     if (category === 'PENDING') countPending++;
     else if (category === 'IN_PROGRESS') countInProgress++;
     else countDone++;
-
-    return {
-      ...prop,
-      category,
-    };
+    return category;
   });
 
-  // Terapkan DTO Sanitasi (Blind Review & Isolasi Skor)
-  const sanitized = sanitizeProposalListDto(
-    categorizedProposals,
-    activeRole,
-    user.id
-  );
-
-  // Gabungkan category ke hasil DTO
-  const result = sanitized.map((item, idx) => ({
+  const sanitized = sanitizeProposalListDto(proposals, activeRole, user.id);
+  const data = sanitized.map((item, idx) => ({
     ...item,
-    category: categorizedProposals[idx].category,
+    category: categories[idx],
   }));
 
-  return NextResponse.json({
-    success: true,
-    metrics: {
-      countPending,
-      countInProgress,
-      countDone,
-      total: result.length,
+  return NextResponse.json(
+    {
+      success: true,
+      metrics: {
+        countPending,
+        countInProgress,
+        countDone,
+        total: data.length,
+      },
+      data,
     },
-    data: result,
-  });
+    { status: 200, headers: NO_CACHE_HEADERS }
+  );
 }
 
 /**
  * POST /api/proposals
- * Fitur PENGUSUL:
- * - Auto-fill identitas ketua dari sesi server
- * - Simpan anggota tim berdasarkan NIP/NPM yang dipilih
- * - Simpan file PDF ke private storage
- * - Bangkitkan no_agenda otomatis
- * - Catat ke audit_logs
+ * Pengajuan proposal baru oleh PEMOHON (wajib multipart/form-data PDF & izin prinsip atasan).
  */
 export async function POST(request: NextRequest) {
-  const authResult = await requireRole(
-    request,
-    [Role.PENGUSUL],
-    'CREATE_PROPOSAL'
-  );
-
+  const authResult = await requireRole(request, [Role.PEMOHON], 'CREATE_PROPOSAL');
   if (!authResult.authorized) {
     return authResult.response;
   }
 
   const { user, clientIp } = authResult;
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+
+  if (!contentType.includes('multipart/form-data')) {
+    return NextResponse.json(
+      {
+        error:
+          'Pengajuan proposal wajib menggunakan multipart/form-data dengan unggahan berkas PDF resmi.',
+      },
+      { status: 415, headers: NO_CACHE_HEADERS }
+    );
+  }
 
   try {
-    const contentType = request.headers.get('content-type') || '';
-    let judul = '';
-    let skema = 'PKM-KC';
-    let kelompokKeilmuan = '';
-    let fileUrl = '';
-    let anggotaList: Array<{ user_id: string; peran_tim: string }> = [];
-
-    if (contentType.includes('multipart/form-data')) {
-      const formData = await request.formData();
-      judul = (formData.get('judul') as string) || '';
-      skema = (formData.get('skema') as string) || 'PKM-KC';
-      kelompokKeilmuan = (formData.get('kelompok_keilmuan') as string) || '';
-      const rawAnggota = formData.get('anggota') as string;
-      const file = formData.get('file') as File | null;
-
-      if (!file) {
-        return NextResponse.json(
-          { error: 'Berkas draft proposal PDF wajib diunggah' },
-          { status: 400 }
-        );
-      }
-
-      if (!file.name.toLowerCase().endsWith('.pdf')) {
-        return NextResponse.json(
-          { error: 'Hanya berkas berformat .PDF yang diizinkan' },
-          { status: 415 }
-        );
-      }
-
-      if (file.type && file.type.toLowerCase().split(';')[0].trim() !== 'application/pdf') {
-        return NextResponse.json(
-          { error: `Tipe MIME '${file.type}' tidak didukung. Hanya application/pdf yang diizinkan.` },
-          { status: 415 }
-        );
-      }
-
-      const fileBuffer = Buffer.from(await file.arrayBuffer());
-      const saved = await saveProposalFile(fileBuffer, file.name, 'proposals', file.type);
-      fileUrl = saved.fileUrl;
-
-      if (rawAnggota) {
-        try {
-          const parsed = JSON.parse(rawAnggota);
-          if (Array.isArray(parsed)) {
-            anggotaList = parsed;
-          }
-        } catch {
-          // Abaikan jika parsing gagal
-        }
-      }
-    } else {
-      const body = await request.json();
-      judul = body.judul;
-      skema = body.skema;
-      kelompokKeilmuan = body.kelompok_keilmuan || '';
-      fileUrl = body.file_url;
-      if (Array.isArray(body.anggota_ids)) {
-        anggotaList = body.anggota_ids;
-      }
-    }
-
-    // Sanitasi Judul Proposal dan Kelompok Keilmuan untuk Mencegah XSS (Kontrol 1.2.1 & 1.3.1)
-    judul = sanitizePlainText(judul);
-    const finalKelompokKeilmuan = sanitizePlainText(
-      kelompokKeilmuan || user.kelompok_keilmuan || 'Kriptografi Terapan'
-    );
-
-    if (!judul || judul.trim().length < 5) {
+    const formData = await request.formData();
+    const file = formData.get('file') as File | null;
+    if (!file) {
       return NextResponse.json(
-        { error: 'Judul proposal minimal 5 karakter' },
-        { status: 400 }
+        { error: 'Berkas draft proposal PDF wajib diunggah' },
+        { status: 400, headers: NO_CACHE_HEADERS }
       );
     }
 
-    if (!fileUrl) {
-      return NextResponse.json(
-        { error: 'Tautan atau berkas proposal wajib disertakan' },
-        { status: 400 }
-      );
+    let parsedAnggota: unknown = [];
+    const rawAnggota = formData.get('anggota');
+    if (typeof rawAnggota === 'string' && rawAnggota.trim()) {
+      try {
+        parsedAnggota = JSON.parse(rawAnggota);
+      } catch {
+        return NextResponse.json(
+          { error: 'Format JSON daftar anggota tim tidak valid' },
+          { status: 400, headers: NO_CACHE_HEADERS }
+        );
+      }
     }
 
-    // Validasi Safe URL (Kontrol 1.2.2)
-    if (!isSafeUrl(fileUrl)) {
+    const payloadCandidate = {
+      judul: String(formData.get('judul') ?? ''),
+      jenisKegiatan: String(formData.get('jenisKegiatan') ?? ''),
+      skema: formData.get('skema') ? String(formData.get('skema')) : undefined,
+      kelompokKeilmuan: formData.get('kelompokKeilmuan')
+        ? String(formData.get('kelompokKeilmuan'))
+        : undefined,
+      izinPrinsipAtasan: String(formData.get('izinPrinsipAtasan')) === 'true',
+      izinPrinsipNomor: formData.get('izinPrinsipNomor')
+        ? String(formData.get('izinPrinsipNomor'))
+        : undefined,
+      isDraft: String(formData.get('isDraft')) === 'true',
+      anggota: parsedAnggota,
+    };
+
+    const parsed = createProposalSchema.safeParse(payloadCandidate);
+    if (!parsed.success) {
       return NextResponse.json(
         {
-          error:
-            'Tautan berkas dokumen tidak aman. Hanya protokol https:// atau path internal (/api/, /uploads/) yang diizinkan.',
+          error: parsed.error.issues[0]?.message || 'Data pengajuan proposal tidak valid',
         },
-        { status: 400 }
+        { status: 400, headers: NO_CACHE_HEADERS }
       );
     }
 
-    // Auto-fill dari sesi server
-    const ketuaId = user.id;
-    const prodi = user.prodi || 'Rekayasa Kriptografi';
+    const cleanJudul = sanitizePlainText(parsed.data.judul);
+    const cleanSkema = parsed.data.skema ? sanitizePlainText(parsed.data.skema) : null;
+    const cleanKelompok = parsed.data.kelompokKeilmuan
+      ? sanitizePlainText(parsed.data.kelompokKeilmuan)
+      : user.kelompokKeilmuan ?? null;
+    const cleanIzinNomor = parsed.data.izinPrinsipNomor
+      ? sanitizePlainText(parsed.data.izinPrinsipNomor)
+      : null;
 
-    // Bangkitkan no_agenda otomatis: misal AGD-2026-XXXX
-    const currentYear = new Date().getFullYear();
-    const countTotal = await prisma.proposal.count().catch(() => mockStore.proposals.length);
-    const sequence = String(countTotal + 1).padStart(4, '0');
-    const randomSalt = crypto.randomBytes(2).toString('hex').toUpperCase();
-    const noAgenda = `AGD-${currentYear}-${sequence}-${randomSalt}`;
-
-    // Buat proposal dengan transaksi database (fallback mock store jika offline)
-    let newProposal: any = null;
-    try {
-      newProposal = await prisma.$transaction(async (tx) => {
-        const proposal = await tx.proposal.create({
-          data: {
-            no_agenda: noAgenda,
-            no_registrasi: null, // Diterbitkan kemudian oleh Ka. Pusat PPM / Staf PPM
-            judul: judul.trim(),
-            skema: skema.trim(),
-            tahap: 'PROPOSAL',
-            status: 'MENUNGGU_VALIDASI_PRODI', // Alur Perdir: Pengusul -> Validasi CPL Kaprodi
-            ketua_id: ketuaId,
-            prodi,
-            kelompok_keilmuan: finalKelompokKeilmuan,
-            file_url: fileUrl,
-            sanitized_file_url: fileUrl, // Salinan siap blind review
-            skor_rata_rata: null,
-            is_bypass: false,
-          },
-        });
-
-        // Simpan anggota tim jika ada
-        if (anggotaList.length > 0) {
-          for (const item of anggotaList) {
-            if (item.user_id && item.user_id !== ketuaId) {
-              await tx.proposalMember.create({
-                data: {
-                  proposal_id: proposal.id,
-                  user_id: item.user_id,
-                  peran_tim: item.peran_tim || 'Anggota Tim',
-                },
-              }).catch(() => null);
-            }
-          }
-        }
-
-        return proposal;
-      });
-    } catch {
-      const mockProposalId = `prop-${Date.now()}`;
-      newProposal = {
-        id: mockProposalId,
-        no_agenda: noAgenda,
-        no_registrasi: null,
-        judul: judul.trim(),
-        skema: skema.trim(),
-        tahap: 'PROPOSAL',
-        status: 'MENUNGGU_VALIDASI_PRODI',
-        ketua_id: ketuaId,
-        prodi,
-        kelompok_keilmuan: finalKelompokKeilmuan,
-        file_url: fileUrl,
-        sanitized_file_url: fileUrl,
-        skor_rata_rata: null,
-        is_bypass: false,
-        alasan_bypass: null,
-        created_at: new Date(),
-        members: anggotaList.map((item, idx) => ({
-          id: `pm-${Date.now()}-${idx}`,
-          proposal_id: mockProposalId,
-          user_id: item.user_id,
-          peran_tim: item.peran_tim || 'Anggota Tim',
-        })),
-        reviews: [],
-      };
-      mockStore.proposals.unshift(newProposal);
+    if (cleanJudul.length < 5) {
+      return NextResponse.json(
+        { error: 'Judul proposal minimal 5 karakter setelah sanitasi' },
+        { status: 400, headers: NO_CACHE_HEADERS }
+      );
     }
 
-    // Catat ke audit log permanen
+    // Validasi & simpan berkas PDF asli + salinan bersih metadata untuk blind review
+    const fileBuffer = Buffer.from(await file.arrayBuffer());
+    const savedOriginal = await saveProposalFile(
+      fileBuffer,
+      file.name,
+      'proposals',
+      file.type
+    );
+    const savedSanitized = await createSanitizedProposalFile(fileBuffer, file.name);
+
+    // Saring anggota agar tidak menduplikasi pemohon sendiri & pastikan ID sah di DB
+    const candidateMembers = parsed.data.anggota.filter((m) => m.userId !== user.id);
+    const uniqueMemberIds = Array.from(new Set(candidateMembers.map((m) => m.userId)));
+    if (uniqueMemberIds.length > 0) {
+      const foundUsers = await prisma.user.findMany({
+        where: { id: { in: uniqueMemberIds }, isActive: true },
+        select: { id: true },
+      });
+      if (foundUsers.length !== uniqueMemberIds.length) {
+        return NextResponse.json(
+          { error: 'Salah satu anggota tim yang dipilih tidak terdaftar atau tidak aktif' },
+          { status: 400, headers: NO_CACHE_HEADERS }
+        );
+      }
+    }
+
+    const initialStatus = parsed.data.isDraft
+      ? ProposalStatus.DRAFT
+      : ProposalStatus.MENUNGGU_VALIDASI_KAPRODI;
+
+    const created = await prisma.proposal.create({
+      data: {
+        judul: cleanJudul,
+        jenisKegiatan: parsed.data.jenisKegiatan,
+        skema: cleanSkema,
+        tahunAnggaran: new Date().getFullYear(),
+        fase: ProposalPhase.FASE_1_PENGAJUAN_DAN_VALIDASI,
+        status: initialStatus,
+        pemohonId: user.id,
+        prodi: user.prodi || 'Rekayasa Kriptografi',
+        kelompokKeilmuan: cleanKelompok,
+        fileUrl: savedOriginal.fileUrl,
+        sanitizedFileUrl: savedSanitized.fileUrl,
+        izinPrinsipAtasan: true,
+        izinPrinsipNomor: cleanIzinNomor,
+        members:
+          candidateMembers.length > 0
+            ? {
+                create: candidateMembers.map((m) => ({
+                  userId: m.userId,
+                  peranTim: sanitizePlainText(m.peranTim),
+                })),
+              }
+            : undefined,
+      },
+      include: PROPOSAL_DETAIL_INCLUDE,
+    });
+
     await logAuditEvent({
-      actor_id: user.id,
-      active_role: Role.PENGUSUL,
-      ip_address: clientIp,
-      action_type: 'CREATE_PROPOSAL',
-      target_id: newProposal.id,
-      status_code: 201,
-      details: `Pengajuan usulan proposal baru: '${newProposal.judul}' dengan No. Agenda: '${noAgenda}' oleh ${user.nama_lengkap}`,
+      actorId: user.id,
+      activeRole: Role.PEMOHON,
+      action: 'SOP_PENCATATAN_PROPOSAL',
+      targetType: 'PROPOSAL',
+      targetId: created.id,
+      fromStatus: null,
+      toStatus: initialStatus,
+      metadata: {
+        jenisKegiatan: created.jenisKegiatan,
+        prodi: created.prodi,
+        izinPrinsipAtasan: true,
+      },
+      ipAddress: clientIp,
     });
 
     return NextResponse.json(
       {
         success: true,
-        message: 'Proposal berhasil diajukan dan menunggu validasi CPL Kaprodi',
-        data: newProposal,
+        message: parsed.data.isDraft
+          ? 'Draft proposal berhasil disimpan.'
+          : 'Proposal berhasil diajukan untuk validasi RIP/RIPKM oleh Kaprodi.',
+        data: sanitizeProposalDto(created, Role.PEMOHON, user.id),
       },
-      { status: 201 }
+      { status: 201, headers: NO_CACHE_HEADERS }
     );
-  } catch (error: any) {
-    if (error instanceof FileValidationError || error.name === 'FileValidationError') {
+  } catch (error: unknown) {
+    if (error instanceof FileValidationError) {
       return NextResponse.json(
         { error: error.message },
-        { status: error.statusCode || 415 }
+        { status: error.statusCode, headers: NO_CACHE_HEADERS }
       );
     }
-    console.error('Error saat membuat proposal:', error);
+
+    console.error('[PROPOSAL_CREATE_ERROR]', error instanceof Error ? error.message : 'Unknown error');
     return NextResponse.json(
-      { error: error.message || 'Gagal membuat proposal' },
-      { status: 500 }
+      { error: 'Gagal memproses pengajuan proposal' },
+      { status: 500, headers: NO_CACHE_HEADERS }
     );
   }
 }

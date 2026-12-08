@@ -8,15 +8,16 @@ generator client {
   provider = "prisma-client-js"
 }
 
+/// 8 Aktor Pelaksana resmi sesuai SOP 28/PS/09/2026 Poltek SSN
 enum Role {
-  PENGUSUL
+  PEMOHON
   KAPRODI
-  KA_PPM
+  STAF_DATA_PPM
+  SEKRETARIS_PPM
+  KAPUS_PPM
+  ADMIN_UMUM_PPM
   REVIEWER
   DIREKTUR
-  ADMIN
-  STAF_PPM
-  SEKRETARIS_PPM
 }
 
 enum VerificationStatus {
@@ -31,143 +32,295 @@ enum AvailabilityStatus {
   NONAKTIF
 }
 
+/// Jenis kegiatan untuk membedakan dokumen pengesahan akhir (Surat Perintah vs Kepdir)
+enum JenisKegiatan {
+  PENELITIAN
+  PENGABDIAN_MASYARAKAT
+}
+
+enum JenisDokumenAdministrasi {
+  SURAT_PERINTAH
+  KEPUTUSAN_DIREKTUR
+}
+
+enum StatusAnggaranPok {
+  BELUM_DICEK
+  TERSEDIA
+  TIDAK_TERSEDIA
+}
+
+/// 6 Fase utama SOP 28/PS/09/2026
+enum ProposalPhase {
+  FASE_1_PENGAJUAN_DAN_VALIDASI
+  FASE_2_ANGGARAN_DAN_PENUGASAN_REVIU
+  FASE_3_REVIU_DAN_REVISI
+  FASE_4_NOTA_DINAS_DAN_DISPOSISI
+  FASE_5_ADMINISTRASI_DAN_PELAKSANAAN
+  FASE_6_PELAPORAN_DAN_PENGARSIPAN
+}
+
+/// State machine lengkap 6 Fase SOP beserta seluruh status pengembalian/revisi hingga DIARSIPKAN
+enum ProposalStatus {
+  DRAFT
+  MENUNGGU_VALIDASI_KAPRODI
+  DIKEMBALIKAN_KAPRODI
+  MENUNGGU_VERIFIKASI_KELENGKAPAN
+  DIKEMBALIKAN_KELENGKAPAN
+  MENUNGGU_CEK_ANGGARAN_POK
+  DIKEMBALIKAN_ANGGARAN_POK
+  MENUNGGU_PENUNJUKAN_REVIEWER
+  DALAM_PROSES_REVIU
+  MENUNGGU_KOORDINASI_HASIL_REVIU
+  REVISI_HASIL_REVIU
+  MENUNGGU_VERIFIKASI_REVISI
+  MENUNGGU_DRAF_NOTA_DINAS
+  MENUNGGU_TTE_NOTA_DINAS
+  DIKEMBALIKAN_NOTA_DINAS
+  MENUNGGU_DISPOSISI_DIREKTUR
+  DIKEMBALIKAN_DISPOSISI_DIREKTUR
+  MENUNGGU_DRAF_DOKUMEN_ADMIN
+  MENUNGGU_PEMERIKSAAN_DOKUMEN_ADMIN
+  DIKEMBALIKAN_DOKUMEN_ADMIN
+  MENUNGGU_PENGESAHAN_DIREKTUR
+  DALAM_PELAKSANAAN
+  MENUNGGU_VERIFIKASI_LAPORAN
+  DIARSIPKAN
+  DITOLAK
+}
+
+enum RevisionVerificationStatus {
+  BELUM_DIVERIFIKASI
+  DISETUJUI
+  PERLU_PERBAIKAN_ULANG
+}
+
+/// Sumber kebenaran referensi pegawai & dosen untuk verifikasi registrasi (ASVS V1 & V2)
+model MasterPegawai {
+  id               String   @id @default(uuid())
+  nip              String   @unique
+  email            String   @unique
+  namaLengkap      String   @map("nama_lengkap")
+  gelar            String?
+  prodi            String?
+  jabatan          String
+  kelompokKeilmuan String?  @map("kelompok_keilmuan")
+  isDosen          Boolean  @default(true) @map("is_dosen")
+  statusAktif      Boolean  @default(true) @map("status_aktif")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  user             User?
+
+  @@index([prodi])
+  @@index([isDosen, statusAktif])
+  @@map("master_pegawai")
+}
+
+/// Identitas pengguna terverifikasi (ASVS V2) & relasi multi-peran
 model User {
   id                  String             @id @default(uuid())
-  nip_npm             String             @unique
+  nip                 String             @unique
   email               String             @unique
-  password_hash       String
-  nama_lengkap        String
+  passwordHash        String             @map("password_hash")
+  namaLengkap         String             @map("nama_lengkap")
   gelar               String?
   jabatan             String?
   prodi               String?
-  kelompok_keilmuan   String?
-  kelas               String?
-  no_hp               String?
-  is_active           Boolean            @default(true)
-  verification_status VerificationStatus @default(VERIFIED)
-  availability_status AvailabilityStatus @default(AKTIF)
-  created_at          DateTime           @default(now())
+  kelompokKeilmuan    String?            @map("kelompok_keilmuan")
+  noHp                String?            @map("no_hp")
+  isActive            Boolean            @default(true) @map("is_active")
+  failedLoginAttempts Int                @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime?          @map("locked_until")
+  verificationStatus  VerificationStatus @default(VERIFIED) @map("verification_status")
+  availabilityStatus  AvailabilityStatus @default(AKTIF) @map("availability_status")
+  createdAt           DateTime           @default(now()) @map("created_at")
+  updatedAt           DateTime           @updatedAt @map("updated_at")
 
-  // Relasi
-  roles              UserRole[]
-  sessions           Session[]
-  proposals_as_ketua Proposal[]        @relation("KetuaProposals")
-  proposal_members   ProposalMember[]
-  proposal_reviews   ProposalReview[]
-  audit_logs         AuditLog[]
+  masterPegawai       MasterPegawai      @relation(fields: [nip], references: [nip], onDelete: Restrict)
+  roles               UserRole[]         @relation("UserAssignedRoles")
+  assignedRoles       UserRole[]         @relation("RoleAssignedBy")
+  sessions            Session[]
+  proposalsAsPemohon  Proposal[]         @relation("PemohonProposals")
+  proposalMembers     ProposalMember[]
+  proposalReviews     ProposalReviewer[] @relation("ReviewerAssignments")
+  auditLogs           AuditLog[]
 
+  @@index([prodi])
+  @@index([isActive])
   @@map("users")
 }
 
+/// Relasi Many-to-Many User <-> Role beserta metadata penunjukan Direktur (SK Penunjukan)
 model UserRole {
-  id      String @id @default(uuid())
-  user_id String
-  role    Role
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  role         Role
+  isActive     Boolean  @default(true) @map("is_active")
+  assignedBy   String?  @map("assigned_by")
+  skPenunjukan String?  @map("sk_penunjukan")
+  assignedAt   DateTime @default(now()) @map("assigned_at")
 
-  user    User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user         User     @relation("UserAssignedRoles", fields: [userId], references: [id], onDelete: Cascade)
+  assigner     User?    @relation("RoleAssignedBy", fields: [assignedBy], references: [id], onDelete: SetNull)
 
-  @@unique([user_id, role])
-  @@index([user_id])
+  @@unique([userId, role])
+  @@index([userId])
   @@index([role])
+  @@index([isActive])
   @@map("user_roles")
 }
 
+/// Manajemen sesi server-side (ASVS V3)
 model Session {
-  id               String   @id @default(uuid())
-  user_id          String
-  token_hash       String   @unique
-  active_role      String
-  last_activity_at DateTime @default(now())
-  expires_at       DateTime
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  tokenHash      String   @unique @map("token_hash")
+  activeRole     Role     @map("active_role")
+  ipAddress      String?  @map("ip_address")
+  userAgent      String?  @map("user_agent")
+  lastActivityAt DateTime @default(now()) @map("last_activity_at")
+  expiresAt      DateTime @map("expires_at")
+  createdAt      DateTime @default(now()) @map("created_at")
 
-  user             User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([user_id])
-  @@index([token_hash])
-  @@index([expires_at])
+  @@index([userId])
+  @@index([tokenHash])
+  @@index([expiresAt])
   @@map("sessions")
 }
 
+/// Proposal Penelitian & Pengabdian kepada Masyarakat sesuai SOP 28/PS/09/2026
 model Proposal {
-  id                 String           @id @default(uuid())
-  no_agenda          String?          @unique
-  no_registrasi      String?          @unique
-  judul              String
-  skema              String
-  tahap              String           // e.g., "PROPOSAL", "LAPORAN"
-  status             String           // e.g., "DRAFT", "MENUNGGU_VALIDASI_PRODI", "TERVERIFIKASI_ADMIN", "PENILAIAN_REVIEWER", "DISETUJUI", "REVISI"
-  ketua_id           String
-  prodi              String
-  kelompok_keilmuan  String?
-  file_url           String
-  sanitized_file_url String?
-  skor_rata_rata     Float?
-  is_bypass          Boolean          @default(false)
-  alasan_bypass      String?          @db.Text
-  created_at         DateTime         @default(now())
+  id                         String                    @id @default(uuid())
+  nomorProposal              String?                   @unique @map("nomor_proposal")
+  judul                      String
+  jenisKegiatan              JenisKegiatan             @map("jenis_kegiatan")
+  skema                      String?
+  tahunAnggaran              Int                       @default(2026) @map("tahun_anggaran")
+  fase                       ProposalPhase             @default(FASE_1_PENGAJUAN_DAN_VALIDASI)
+  status                     ProposalStatus            @default(MENUNGGU_VALIDASI_KAPRODI)
+  pemohonId                  String                    @map("pemohon_id")
+  prodi                      String
+  kelompokKeilmuan           String?                   @map("kelompok_keilmuan")
+  fileUrl                    String                    @map("file_url")
+  sanitizedFileUrl           String?                   @map("sanitized_file_url")
+  laporanAkhirUrl            String?                   @map("laporan_akhir_url")
 
-  ketua              User             @relation("KetuaProposals", fields: [ketua_id], references: [id], onDelete: Restrict)
-  members            ProposalMember[]
-  reviews            ProposalReview[]
+  // Field pemeriksaan & administrasi SOP 28/PS/09/2026
+  izinPrinsipAtasan          Boolean                   @default(false) @map("izin_prinsip_atasan")
+  izinPrinsipNomor           String?                   @map("izin_prinsip_nomor")
+  kesesuaianRipRipkm         Boolean?                  @map("kesesuaian_rip_ripkm")
+  catatanKaprodi             String?                   @db.Text @map("catatan_kaprodi")
+  kelengkapanBerkasValid     Boolean?                  @map("kelengkapan_berkas_valid")
+  catatanKelengkapan         String?                   @db.Text @map("catatan_kelengkapan")
+  statusAnggaranPok          StatusAnggaranPok         @default(BELUM_DICEK) @map("status_anggaran_pok")
+  paguAnggaran               Decimal?                  @db.Decimal(15, 2) @map("pagu_anggaran")
+  catatanAnggaranPok         String?                   @db.Text @map("catatan_anggaran_pok")
+  skorRataRata               Float?                    @map("skor_rata_rata")
+  nomorNotaDinas             String?                   @unique @map("nomor_nota_dinas")
+  notaDinasUrl               String?                   @map("nota_dinas_url")
+  tteNotaDinasAt             DateTime?                 @map("tte_nota_dinas_at")
+  disposisiDirekturCatatan   String?                   @db.Text @map("disposisi_direktur_catatan")
+  disposisiDirekturAt        DateTime?                 @map("disposisi_direktur_at")
+  jenisDokumenAdministrasi   JenisDokumenAdministrasi? @map("jenis_dokumen_administrasi")
+  nomorDokumenAdministrasi   String?                   @unique @map("nomor_dokumen_administrasi")
+  dokumenAdministrasiUrl     String?                   @map("dokumen_administrasi_url")
+  pengesahanDirekturAt       DateTime?                 @map("pengesahan_direktur_at")
 
-  @@index([ketua_id])
+  // Penanda SLA SOP: reviu 10 hari, revisi 3 hari, cek revisi 1 hari, pelaksanaan 180 hari, laporan 2 hari
+  slaReviuMulaiAt            DateTime?                 @map("sla_reviu_mulai_at")
+  slaReviuBatasAt            DateTime?                 @map("sla_reviu_batas_at")
+  slaRevisiMulaiAt           DateTime?                 @map("sla_revisi_mulai_at")
+  slaRevisiBatasAt           DateTime?                 @map("sla_revisi_batas_at")
+  slaCekRevisiMulaiAt        DateTime?                 @map("sla_cek_revisi_mulai_at")
+  slaCekRevisiBatasAt        DateTime?                 @map("sla_cek_revisi_batas_at")
+  slaPelaksanaanMulaiAt      DateTime?                 @map("sla_pelaksanaan_mulai_at")
+  slaPelaksanaanBatasAt      DateTime?                 @map("sla_pelaksanaan_batas_at")
+  slaLaporanMulaiAt          DateTime?                 @map("sla_laporan_mulai_at")
+  slaLaporanBatasAt          DateTime?                 @map("sla_laporan_batas_at")
+  diarsipkanAt               DateTime?                 @map("diarsipkan_at")
+
+  createdAt                  DateTime                  @default(now()) @map("created_at")
+  updatedAt                  DateTime                  @updatedAt @map("updated_at")
+
+  pemohon                    User                      @relation("PemohonProposals", fields: [pemohonId], references: [id], onDelete: Restrict)
+  members                    ProposalMember[]
+  reviews                    ProposalReviewer[]
+
+  @@index([pemohonId])
   @@index([prodi])
-  @@index([kelompok_keilmuan])
+  @@index([jenisKegiatan])
+  @@index([fase])
   @@index([status])
-  @@index([tahap])
   @@map("proposals")
 }
 
 model ProposalMember {
-  id          String   @id @default(uuid())
-  proposal_id String
-  user_id     String
-  peran_tim   String   // e.g., "Anggota Dosen", "Anggota Taruna", "Tendik"
+  id         String   @id @default(uuid())
+  proposalId String   @map("proposal_id")
+  userId     String   @map("user_id")
+  peranTim   String   @map("peran_tim")
 
-  proposal    Proposal @relation(fields: [proposal_id], references: [id], onDelete: Cascade)
-  user        User     @relation(fields: [user_id], references: [id], onDelete: Restrict)
+  proposal   Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-  @@unique([proposal_id, user_id])
-  @@index([proposal_id])
-  @@index([user_id])
+  @@unique([proposalId, userId])
+  @@index([proposalId])
+  @@index([userId])
   @@map("proposal_members")
 }
 
-model ProposalReview {
-  id            String    @id @default(uuid())
-  proposal_id   String
-  reviewer_id   String
-  reviewer_slot Int       // 1, 2, atau 3
-  skor          Float?
-  catatan       String?   @db.Text
-  is_locked     Boolean   @default(false)
-  submitted_at  DateTime?
+/// Penunjukan tepat 3 Pereviu Internal per proposal, Form Penilaian Proposal & verifikasi revisi
+model ProposalReviewer {
+  id                      String                     @id @default(uuid())
+  proposalId              String                     @map("proposal_id")
+  reviewerId              String                     @map("reviewer_id")
+  reviewerSlot            Int                        @map("reviewer_slot") // 1, 2, atau 3
+  skPenunjukan            String?                    @map("sk_penunjukan")
+  skorSubstansi           Float?                     @map("skor_substansi")
+  skorMetodologi          Float?                     @map("skor_metodologi")
+  skorLuaran              Float?                     @map("skor_luaran")
+  skorTotal               Float?                     @map("skor_total")
+  rekomendasiHasil        String?                    @map("rekomendasi_hasil")
+  catatanPenilaian        String?                    @db.Text @map("catatan_penilaian")
+  formPenilaianPayload    Json?                      @map("form_penilaian_payload")
+  isLocked                Boolean                    @default(false) @map("is_locked")
+  submittedAt             DateTime?                  @map("submitted_at")
+  statusVerifikasiRevisi  RevisionVerificationStatus @default(BELUM_DIVERIFIKASI) @map("status_verifikasi_revisi")
+  catatanVerifikasiRevisi String?                    @db.Text @map("catatan_verifikasi_revisi")
+  verifiedRevisiAt        DateTime?                  @map("verified_revisi_at")
+  assignedAt              DateTime                   @default(now()) @map("assigned_at")
 
-  proposal      Proposal  @relation(fields: [proposal_id], references: [id], onDelete: Cascade)
-  reviewer      User      @relation(fields: [reviewer_id], references: [id], onDelete: Restrict)
+  proposal                Proposal                   @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  reviewer                User                       @relation("ReviewerAssignments", fields: [reviewerId], references: [id], onDelete: Restrict)
 
-  @@unique([proposal_id, reviewer_id])
-  @@unique([proposal_id, reviewer_slot])
-  @@index([proposal_id])
-  @@index([reviewer_id])
-  @@map("proposal_reviews")
+  @@unique([proposalId, reviewerId])
+  @@unique([proposalId, reviewerSlot])
+  @@index([proposalId])
+  @@index([reviewerId])
+  @@map("proposal_reviewers")
 }
 
+/// 4 Pencatatan wajib SOP (proposal, hasil reviu, dokumen administrasi, laporan) & audit auth/authz
 model AuditLog {
-  id            String   @id @default(uuid())
-  timestamp_utc DateTime @default(now())
-  actor_id      String?
-  active_role   String?
-  ip_address    String?
-  action_type   String   // e.g., "LOGIN", "LOGOUT", "CPL_VALIDATION", "REVIEW_SUBMITTED", "BYPASS_DIRECTOR"
-  target_id     String?
-  status_code   String?  // e.g., "200", "403"
-  details       String?  @db.Text
+  id         String   @id @default(uuid())
+  actorId    String?  @map("actor_id")
+  activeRole Role?    @map("active_role")
+  action     String
+  targetType String   @map("target_type")
+  targetId   String?  @map("target_id")
+  fromStatus String?  @map("from_status")
+  toStatus   String?  @map("to_status")
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
 
-  actor         User?    @relation(fields: [actor_id], references: [id], onDelete: SetNull)
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
-  @@index([actor_id])
-  @@index([action_type])
-  @@index([timestamp_utc])
+  @@index([actorId])
+  @@index([action])
+  @@index([targetType, targetId])
+  @@index([createdAt])
   @@map("audit_logs")
 }

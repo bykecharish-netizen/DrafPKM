@@ -1,18 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
+import { AlertCircle, Clock, UploadCloud, X } from 'lucide-react';
+import { formatSlaCountdown, type SopProposalItem } from '@/types/proposal';
+import { apiUrl } from '@/lib/utils/basePath';
 
 interface RevisionModalProps {
   isOpen: boolean;
-  proposal: {
-    id: string;
-    judul: string;
-    no_agenda: string | null;
-    no_registrasi: string | null;
-    skor_rata_rata: number | null;
-  } | null;
+  proposal: SopProposalItem | null;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (message?: string) => void;
 }
 
 export default function RevisionModal({
@@ -28,8 +25,18 @@ export default function RevisionModal({
 
   if (!isOpen || !proposal) return null;
 
+  const slaInfo = formatSlaCountdown(proposal.slaRevisiBatasAt, 'SLA Revisi (3 Hari)');
+  const returnReason =
+    proposal.catatanKaprodi ||
+    proposal.catatanKelengkapan ||
+    proposal.catatanAnggaranPok ||
+    proposal.disposisiDirekturCatatan ||
+    null;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMessage(null);
+
     if (!file) {
       setErrorMessage('Berkas perbaikan proposal format .PDF wajib diunggah.');
       return;
@@ -41,136 +48,138 @@ export default function RevisionModal({
     }
 
     setIsLoading(true);
-    setErrorMessage(null);
-
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('catatan_revisi', catatanRevisi.trim());
+      if (catatanRevisi.trim()) {
+        formData.append('catatanRevisi', catatanRevisi.trim());
+      }
 
-      const res = await fetch(`/api/proposals/${proposal.id}/revision`, {
+      const res = await fetch(apiUrl(`/api/proposals/${proposal.id}/revision`), {
         method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
         body: formData,
       });
 
       const data = await res.json();
-
       if (!res.ok) {
         throw new Error(data.error || 'Gagal mengunggah berkas revisi');
       }
 
+      setFile(null);
+      setCatatanRevisi('');
       onClose();
-      onSuccess();
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Terjadi kesalahan sistem');
+      onSuccess(data.message);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Terjadi kesalahan sistem');
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 my-8">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center space-x-2">
-            <span className="material-symbols-outlined text-amber-600">upload_file</span>
-            <h3 className="text-base font-bold text-slate-900">
-              Unggah Berkas Revisi Usulan (Skor &lt; 60)
-            </h3>
-          </div>
-          <button className="text-slate-400 hover:text-slate-600" onClick={onClose}>
-            <span className="material-symbols-outlined">close</span>
-          </button>
-        </div>
-
-        {errorMessage && (
-          <div className="mt-3 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center space-x-2">
-            <span className="material-symbols-outlined text-sm text-rose-600">error</span>
-            <span>{errorMessage}</span>
-          </div>
-        )}
-
-        {/* Informasi Proposal & Skor */}
-        <div className="mt-4 p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-500">ID / Registrasi:</span>
-            <span className="font-bold text-sky-700">
-              {proposal.no_registrasi || proposal.no_agenda || proposal.id}
-            </span>
-          </div>
-          <div className="mt-1">
-            <span className="text-slate-500">Judul:</span>
-            <p className="font-semibold text-slate-800 font-sans text-xs line-clamp-2 mt-0.5">
-              {proposal.judul}
-            </p>
-          </div>
-          <div className="mt-2 pt-2 border-t border-slate-200 flex items-center justify-between">
-            <span className="text-slate-500">Skor Rata-Rata Evaluasi:</span>
-            <span className="font-bold text-rose-600 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
-              {proposal.skor_rata_rata !== null ? `${proposal.skor_rata_rata} / 100` : 'Di bawah batas minimum (< 60)'}
-            </span>
-          </div>
-        </div>
-
-        <form className="mt-4 space-y-3.5" onSubmit={handleSubmit}>
-          <div>
-            <label className="block text-xs font-mono font-medium text-slate-700 mb-1">
-              Catatan Perubahan / Tanggapan Revisi
-            </label>
-            <textarea
-              rows={3}
-              className="w-full text-xs rounded-lg border border-slate-300 py-2 px-3 focus:border-amber-500 focus:ring-amber-500 bg-white"
-              placeholder="Jelaskan ringkasan perbaikan bab atau metodologi yang telah disempurnakan..."
-              value={catatanRevisi}
-              onChange={(e) => setCatatanRevisi(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-mono font-medium text-slate-700 mb-1">
-              Berkas Dokumen Revisi (.PDF maks 10MB)
-            </label>
-            <input
-              accept=".pdf,application/pdf"
-              className="w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100"
-              required
-              type="file"
-              onChange={(e) => {
-                if (e.target.files && e.target.files[0]) {
-                  setFile(e.target.files[0]);
-                }
-              }}
-            />
-          </div>
-
-          <div className="pt-2 flex justify-end space-x-2">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-[#0B1F4B]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div className="bg-white rounded-xl max-w-lg w-full border border-[#E2E8F0] shadow-2xl my-8 overflow-hidden">
+        <div className="h-[2px] w-full bg-[#BE123C]" />
+        <div className="p-6">
+          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+            <div className="flex items-center gap-2">
+              <UploadCloud className="w-5 h-5 text-[#B45309]" />
+              <h3 className="text-base font-bold text-[#0B1F4B]">
+                Unggah Perbaikan / Revisi Proposal
+              </h3>
+            </div>
             <button
-              className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              onClick={onClose}
               type="button"
-              disabled={isLoading}
+              onClick={onClose}
+              className="p-1 rounded-lg text-slate-400 hover:text-[#0B1F4B] cursor-pointer"
             >
-              Batal
-            </button>
-            <button
-              className="px-4 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-500 transition-colors flex items-center space-x-1.5 disabled:opacity-50"
-              type="submit"
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <>
-                  <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Mengunggah...</span>
-                </>
-              ) : (
-                <>
-                  <span className="material-symbols-outlined text-sm">cloud_upload</span>
-                  <span>Unggah Berkas Revisi</span>
-                </>
-              )}
+              <X className="w-4 h-4" />
             </button>
           </div>
-        </form>
+
+          {errorMessage && (
+            <div className="mt-3 p-3 bg-[#FFF1F2] border border-[#FECDD3] rounded-lg text-xs text-[#BE123C] flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
+          <div className="mt-4 p-3.5 bg-[#F4F7FB] border border-[#E2E8F0] rounded-xl text-xs space-y-1.5">
+            <div className="flex items-center justify-between font-mono">
+              <span className="text-slate-500">Nomor Proposal:</span>
+              <span className="font-semibold text-[#1D5FD6]">
+                {proposal.nomorProposal || proposal.id}
+              </span>
+            </div>
+            <p className="font-semibold text-[#0B1F4B]">{proposal.judul}</p>
+            {slaInfo && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-mono text-[11px] font-semibold">
+                <Clock className="w-3.5 h-3.5" />
+                <span>{slaInfo}</span>
+              </div>
+            )}
+            {returnReason && (
+              <div className="pt-2 border-t border-[#E2E8F0]">
+                <span className="text-[11px] font-semibold text-[#BE123C]">
+                  Catatan Pengembalian:
+                </span>
+                <p className="text-slate-700 mt-0.5">{returnReason}</p>
+              </div>
+            )}
+          </div>
+
+          <form className="mt-4 space-y-3.5" onSubmit={handleSubmit}>
+            <div>
+              <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                Ringkasan Perbaikan / Tanggapan Revisi
+              </label>
+              <textarea
+                rows={3}
+                className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
+                placeholder="Jelaskan perbaikan yang telah dilakukan terhadap catatan revisi..."
+                value={catatanRevisi}
+                onChange={(e) => setCatatanRevisi(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
+                Berkas Dokumen Revisi (.PDF maks 10 MB) *
+              </label>
+              <input
+                accept=".pdf,application/pdf"
+                className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#FFFBEB] file:text-[#B45309]"
+                required
+                type="file"
+                onChange={(e) => setFile(e.target.files?.[0] || null)}
+              />
+            </div>
+
+            <div className="pt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isLoading}
+                className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 hover:bg-[#F4F7FB] cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="px-4 py-2 rounded-lg bg-[#B45309] hover:bg-[#92400E] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isLoading ? 'Mengunggah...' : 'Unggah Berkas Revisi'}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   );

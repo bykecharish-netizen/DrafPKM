@@ -10,6 +10,8 @@ import {
 } from '@/context/DashboardWorkspaceContext';
 import RoleSwitcher from '@/components/layout/RoleSwitcher';
 import GuidanceModal from '@/components/dashboard/modals/GuidanceModal';
+import { formatRoleLabel } from '@/lib/utils/formatters';
+import { withBasePath } from '@/lib/utils/basePath';
 import {
   Bell,
   BookOpen,
@@ -28,38 +30,47 @@ import {
 
 function getWorkspaceBreadcrumbTitle(role: string): string {
   switch (role) {
-    case 'PENGUSUL':
-      return 'Ruang Kerja Pengusul';
+    case 'PEMOHON':
+      return 'Ruang Kerja Pemohon';
     case 'KAPRODI':
       return 'Ruang Kerja Kaprodi';
-    case 'KA_PPM':
-      return 'Ruang Kerja Kepala PPM';
-    case 'STAF_PPM':
-      return 'Ruang Kerja Staf PPM';
+    case 'STAF_DATA_PPM':
+      return 'Ruang Kerja Staf Data PPM';
     case 'SEKRETARIS_PPM':
       return 'Ruang Kerja Sekretaris PPM';
+    case 'KAPUS_PPM':
+      return 'Ruang Kerja Kepala Pusat PPM';
+    case 'ADMIN_UMUM_PPM':
+      return 'Ruang Kerja Admin Umum PPM';
     case 'REVIEWER':
-      return 'Ruang Kerja Reviewer';
+      return 'Ruang Kerja Pereviu Internal';
     case 'DIREKTUR':
       return 'Ruang Kerja Direktur';
-    case 'ADMIN':
     default:
-      return 'Ruang Kerja Admin';
+      return 'Ruang Kerja SIM-PPM';
   }
 }
 
 function getProposalNavLabel(role: string): string {
   switch (role) {
-    case 'PENGUSUL':
+    case 'PEMOHON':
       return 'Usulan Saya';
     case 'KAPRODI':
-      return 'Validasi Usulan';
-    case 'STAF_PPM':
-      return 'Antrean Berkas';
+      return 'Validasi RIP/RIPKM';
+    case 'STAF_DATA_PPM':
+      return 'Kelengkapan & Arsip';
+    case 'SEKRETARIS_PPM':
+      return 'POK & Hasil Reviu';
+    case 'KAPUS_PPM':
+      return 'Seleksi & TTE';
+    case 'ADMIN_UMUM_PPM':
+      return 'Nota Dinas & Sprin/Kepdir';
     case 'REVIEWER':
-      return 'Tugas Penilaian';
+      return 'Penilaian Tugas';
+    case 'DIREKTUR':
+      return 'Disposisi & Pengesahan';
     default:
-      return 'Daftar Usulan';
+      return 'Daftar Proposal';
   }
 }
 
@@ -68,7 +79,7 @@ function getUserInitials(fullName: string): string {
     .replace(/(^|\s)(Dr\.|Ir\.|Prof\.|Marsekal|Pertama|TNI)(?=\s|$)/gi, ' ')
     .trim();
   const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'PK';
+  if (parts.length === 0) return 'PM';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
@@ -80,6 +91,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
     navigateToSection,
     urgentBadgeCount,
     notifications,
+    clearWorkspaceCache,
     isGuidanceOpen,
     openGuidanceModal,
     closeGuidanceModal,
@@ -116,15 +128,16 @@ function PortalShell({ children }: { children: React.ReactNode }) {
     return (
       <div className="min-h-screen bg-[#F4F7FB] flex flex-col items-center justify-center text-[#0B1F4B] text-xs">
         <div className="w-7 h-7 border-2 border-[#0B1F4B] border-t-transparent rounded-full animate-spin mb-3" />
-        <p className="text-slate-600 font-medium">Memuat ruang kerja SIM-PKM...</p>
+        <p className="text-slate-600 font-medium">Memuat ruang kerja SIM-PPM...</p>
       </div>
     );
   }
 
   const handleRoleChange = async (targetRole: string) => {
-    if (targetRole === user.active_role || isSwitching) return;
+    if (targetRole === user.activeRole || isSwitching) return;
     setIsSwitching(true);
     setNotifSeenCount(0);
+    clearWorkspaceCache();
     await switchRole(targetRole);
     setIsSwitching(false);
   };
@@ -133,6 +146,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
     if (isLoggingOut) return;
     setIsLoggingOut(true);
     try {
+      clearWorkspaceCache();
       await logout();
     } finally {
       setIsLoggingOut(false);
@@ -144,11 +158,12 @@ function PortalShell({ children }: { children: React.ReactNode }) {
     navigateToSection(section, targetId);
   };
 
-  const breadcrumbWorkspace = getWorkspaceBreadcrumbTitle(user.active_role);
-  const proposalNavLabel = getProposalNavLabel(user.active_role);
-  const initials = getUserInitials(user.nama_lengkap);
-  const displayName = `${user.nama_lengkap}${user.gelar ? ', ' + user.gelar : ''}`;
-  const hasUnreadNotifications = notifications.length > 0 && notifications.length !== notifSeenCount;
+  const breadcrumbWorkspace = getWorkspaceBreadcrumbTitle(user.activeRole);
+  const proposalNavLabel = getProposalNavLabel(user.activeRole);
+  const initials = getUserInitials(user.namaLengkap);
+  const displayName = `${user.namaLengkap}${user.gelar ? ', ' + user.gelar : ''}`;
+  const hasUnreadNotifications =
+    notifications.length > 0 && notifications.length !== notifSeenCount;
 
   const primaryNavItems: Array<{
     id: DashboardSectionId;
@@ -172,7 +187,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
     },
     {
       id: 'jadwal',
-      label: 'Jadwal & Linimasa',
+      label: 'Alur 6 Fase & SLA',
       targetId: 'linimasa-widget',
       Icon: Calendar,
     },
@@ -180,12 +195,10 @@ function PortalShell({ children }: { children: React.ReactNode }) {
 
   const renderSidebarInner = (isCollapsedView: boolean) => (
     <div className="flex flex-col justify-between h-full">
-      {/* Top Sovereign Prestige Accent Line */}
       <div>
         <div className="h-[2px] w-full bg-gradient-to-r from-[#0B1F4B] via-[#C8962E] to-[#1D5FD6]" />
 
         <div className={`p-5 ${isCollapsedView ? 'px-3' : 'px-5'} space-y-6`}>
-          {/* Top Brand Lockup */}
           <div className="flex items-center justify-between gap-2">
             <Link
               href="/dashboard"
@@ -193,7 +206,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
             >
               <div className="w-9 h-9 rounded-lg bg-white border border-[#E2E8F0] p-1 flex items-center justify-center shrink-0 shadow-[0_1px_2px_rgba(11,31,75,0.05)]">
                 <img
-                  src="/images/logo-poltekssn.png"
+                  src={withBasePath('/images/logo-poltekssn.png')}
                   alt="Logo Politeknik Siber dan Sandi Negara"
                   className="w-full h-full object-contain"
                 />
@@ -201,7 +214,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
               {!isCollapsedView && (
                 <div className="min-w-0">
                   <p className="text-[15px] font-bold text-[#0B1F4B] leading-none tracking-[-0.02em]">
-                    SIM-PKM
+                    SIM-PPM
                   </p>
                   <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-500 uppercase mt-1 leading-none">
                     POLTEK SSN
@@ -215,7 +228,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
               onClick={() => setSidebarCollapsed((prev) => !prev)}
               aria-label={isCollapsedView ? 'Perluas bilah sisi' : 'Ciutkan bilah sisi'}
               title={isCollapsedView ? 'Perluas menu' : 'Ciutkan menu'}
-              className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-400 hover:text-[#0B1F4B] hover:bg-[#F4F7FB] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6]"
+              className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-400 hover:text-[#0B1F4B] hover:bg-[#F4F7FB] transition-colors cursor-pointer"
             >
               {isCollapsedView ? (
                 <PanelLeftOpen className="w-4 h-4" />
@@ -225,11 +238,10 @@ function PortalShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
 
-          {/* Grouped Navigation: UTAMA */}
           <div className="space-y-1.5">
             {!isCollapsedView && (
               <p className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                Utama
+                Ruang Kerja
               </p>
             )}
             <nav aria-label="Menu Utama Dasbor" className="space-y-1">
@@ -241,7 +253,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
                     type="button"
                     title={isCollapsedView ? label : undefined}
                     onClick={() => handleNavClick(id, targetId)}
-                    className={`w-full flex items-center justify-between gap-2.5 rounded-lg text-left text-[13px] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6] ${
+                    className={`w-full flex items-center justify-between gap-2.5 rounded-lg text-left text-[13px] transition-all cursor-pointer ${
                       isCollapsedView ? 'px-2.5 py-2.5 justify-center' : 'px-3 py-2.5'
                     } ${
                       isActive
@@ -275,19 +287,18 @@ function PortalShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          {/* Grouped Navigation: REFERENSI */}
           <div className="space-y-1.5 pt-2 border-t border-[#E2E8F0]/80">
             {!isCollapsedView && (
               <p className="px-3 pt-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
-                Referensi
+                Referensi SOP
               </p>
             )}
-            <nav aria-label="Menu Referensi PKM" className="space-y-1">
+            <nav aria-label="Menu Referensi SOP" className="space-y-1">
               <button
                 type="button"
-                title={isCollapsedView ? 'Skema & Kuota PKM' : undefined}
+                title={isCollapsedView ? 'Jenis Kegiatan & Dokumen' : undefined}
                 onClick={() => handleNavClick('skema', 'skema-widget')}
-                className={`w-full flex items-center gap-2.5 rounded-lg text-left text-[13px] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6] ${
+                className={`w-full flex items-center gap-2.5 rounded-lg text-left text-[13px] transition-all cursor-pointer ${
                   isCollapsedView ? 'px-2.5 py-2.5 justify-center' : 'px-3 py-2.5'
                 } ${
                   activeSection === 'skema'
@@ -300,7 +311,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
                     activeSection === 'skema' ? 'text-[#C8962E]' : 'text-slate-400'
                   }`}
                 />
-                {!isCollapsedView && <span className="truncate">Skema &amp; Kuota PKM</span>}
+                {!isCollapsedView && <span className="truncate">Jenis Kegiatan PPM</span>}
               </button>
 
               <button
@@ -310,7 +321,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
                   setMobileMenuOpen(false);
                   openGuidanceModal();
                 }}
-                className={`w-full flex items-center gap-2.5 rounded-lg text-left text-[13px] font-medium text-slate-600 hover:bg-[#F4F7FB] hover:text-[#0B1F4B] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6] ${
+                className={`w-full flex items-center gap-2.5 rounded-lg text-left text-[13px] font-medium text-slate-600 hover:bg-[#F4F7FB] hover:text-[#0B1F4B] transition-all cursor-pointer ${
                   isCollapsedView ? 'px-2.5 py-2.5 justify-center' : 'px-3 py-2.5'
                 }`}
               >
@@ -322,14 +333,13 @@ function PortalShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      {/* Bottom Sidebar Utility */}
       <div className={`p-4 border-t border-[#E2E8F0] space-y-3 ${isCollapsedView ? 'px-2.5' : 'px-5'}`}>
         {!isCollapsedView && (
           <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#F4F7FB] border border-[#E2E8F0]">
             <div className="flex items-center gap-2 min-w-0">
               <span className="w-2 h-2 rounded-full bg-[#0F766E] shrink-0" />
               <span className="text-[11px] font-semibold text-[#0B1F4B] truncate">
-                Siklus PKM 2026
+                SOP 28/PS/09/2026
               </span>
             </div>
             <span className="font-mono text-[10px] font-semibold text-[#0F766E] bg-[#ECFDF5] px-1.5 py-0.5 rounded">
@@ -339,15 +349,15 @@ function PortalShell({ children }: { children: React.ReactNode }) {
         )}
 
         <a
-          href="/docs/panduan-pkm-2026.pdf"
-          download="Buku-Pedoman-PKM-Poltek-SSN-2026.pdf"
-          title="Unduh Buku Pedoman PKM 2026"
-          className={`w-full border border-[#E2E8F0] bg-white text-[#0B1F4B] hover:border-[#1D5FD6]/50 hover:bg-[#F4F7FB] rounded-lg py-2 px-3 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6] ${
+          href={withBasePath('/docs/panduan-pkm-2026.pdf')}
+          download="Pedoman-SOP-PPM-Poltek-SSN-2026.pdf"
+          title="Unduh Pedoman SOP PPM 2026"
+          className={`w-full border border-[#E2E8F0] bg-white text-[#0B1F4B] hover:border-[#1D5FD6]/50 hover:bg-[#F4F7FB] rounded-lg py-2 px-3 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
             isCollapsedView ? 'px-0' : ''
           }`}
         >
           <Download className="w-3.5 h-3.5 text-[#1D5FD6] shrink-0" />
-          {!isCollapsedView && <span className="truncate">Unduh Buku Pedoman</span>}
+          {!isCollapsedView && <span className="truncate">Unduh Pedoman SOP</span>}
         </a>
       </div>
     </div>
@@ -355,7 +365,6 @@ function PortalShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="w-full min-h-screen flex bg-[#F4F7FB] text-[#0B1F4B] font-sans antialiased">
-      {/* Left Navigation Sidebar (256px fixed on desktop, collapsible) */}
       <aside
         className={`hidden lg:flex shrink-0 bg-white border-r border-[#E2E8F0] flex-col sticky top-0 h-screen transition-[width] duration-200 ${
           sidebarCollapsed ? 'w-[72px]' : 'w-64'
@@ -364,7 +373,6 @@ function PortalShell({ children }: { children: React.ReactNode }) {
         {renderSidebarInner(sidebarCollapsed)}
       </aside>
 
-      {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
           <div
@@ -385,24 +393,21 @@ function PortalShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Sticky 64px Top Utility Bar */}
-        <header className="h-16 bg-white/90 backdrop-blur-md border-b border-[#E2E8F0] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
-          {/* Left: Mobile Trigger + Contextual Page Breadcrumb */}
+        <header className="min-h-16 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Buka menu navigasi"
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-[#F4F7FB] hover:text-[#0B1F4B] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6]"
+              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-[#F4F7FB] hover:text-[#0B1F4B] cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs sm:text-[13px] min-w-0">
               <span className="text-slate-500 font-medium hidden sm:inline whitespace-nowrap">
-                Portal PKM
+                SIM-PPM
               </span>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 hidden sm:inline shrink-0" />
               <span className="font-semibold text-[#0B1F4B] tracking-[-0.01em] truncate">
@@ -411,11 +416,10 @@ function PortalShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          {/* Right: Role Switcher Pill + Notification Bell + User Profile Chip + Logout Icon */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0" id="nav-auth-container">
             <RoleSwitcher
               roles={user.roles || []}
-              activeRole={user.active_role}
+              activeRole={user.activeRole}
               isSwitching={isSwitching}
               onRoleChange={handleRoleChange}
             />
@@ -430,14 +434,11 @@ function PortalShell({ children }: { children: React.ReactNode }) {
                   setNotifOpen((prev) => !prev);
                   setNotifSeenCount(notifications.length);
                 }}
-                className="relative w-9 h-9 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F4F7FB] text-slate-600 hover:text-[#0B1F4B] inline-flex items-center justify-center transition-colors cursor-pointer shadow-[0_1px_2px_rgba(11,31,75,0.04)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6]"
+                className="relative w-9 h-9 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F4F7FB] text-slate-600 hover:text-[#0B1F4B] inline-flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
                 {hasUnreadNotifications && (
-                  <span
-                    aria-label="Terdapat pembaruan belum dibaca"
-                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#BE123C] ring-2 ring-white"
-                  />
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#BE123C] ring-2 ring-white" />
                 )}
               </button>
 
@@ -445,7 +446,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
                 <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-xl bg-white border border-[#E2E8F0] shadow-[0_12px_32px_-8px_rgba(11,31,75,0.16)] overflow-hidden z-40">
                   <div className="px-4 py-3 border-b border-[#E2E8F0] flex items-center justify-between">
                     <span className="text-xs font-bold text-[#0B1F4B]">
-                      Pembaruan &amp; Tugas Aktif
+                      Antrean Tugas Peran Aktif
                     </span>
                     <span className="font-mono text-[11px] font-semibold text-slate-500">
                       {notifications.length} item
@@ -454,7 +455,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
 
                   {notifications.length === 0 ? (
                     <div className="px-4 py-6 text-center text-xs text-slate-500">
-                      Tidak ada antrean revisi atau verifikasi mendesak saat ini.
+                      Tidak ada tugas mendesak saat ini.
                     </div>
                   ) : (
                     <div className="max-h-72 overflow-y-auto divide-y divide-[#E2E8F0]">
@@ -495,11 +496,11 @@ function PortalShell({ children }: { children: React.ReactNode }) {
               )}
             </div>
 
-            {/* User Profile Chip + Clean Logout Icon Button */}
+            {/* Identitas Aktif Lengkap (Nama, NIP, Prodi/Unit, Badge activeRole) */}
             <div className="inline-flex items-center gap-2 pl-1 sm:pl-2 border-l border-[#E2E8F0]">
               <div
                 className="inline-flex items-center gap-2.5 rounded-lg bg-white border border-[#E2E8F0] px-2.5 py-1 shadow-[0_1px_2px_rgba(11,31,75,0.04)]"
-                title={`${displayName} (${user.nip_npm})`}
+                title={`${displayName} • NIP ${user.nip} • ${user.prodi || 'Pusat PPM'} (${formatRoleLabel(user.activeRole)})`}
               >
                 <span
                   aria-hidden="true"
@@ -508,10 +509,17 @@ function PortalShell({ children }: { children: React.ReactNode }) {
                   {initials}
                 </span>
                 <div className="hidden md:flex flex-col min-w-0 leading-tight">
-                  <span className="text-xs font-semibold text-[#0B1F4B] max-w-[148px] truncate">
-                    {user.nama_lengkap}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-[#0B1F4B] max-w-[150px] truncate">
+                      {user.namaLengkap}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] border border-[#DBEAFE] font-mono text-[9px] font-bold text-[#1D5FD6]">
+                      {user.activeRole}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[10px] text-slate-500 max-w-[230px] truncate">
+                    {user.nip} • {user.prodi || 'Pusat PPM'}
                   </span>
-                  <span className="font-mono text-[10px] text-slate-500">{user.nip_npm}</span>
                 </div>
               </div>
 
@@ -521,7 +529,7 @@ function PortalShell({ children }: { children: React.ReactNode }) {
                 disabled={isLoggingOut}
                 aria-label="Keluar dari akun"
                 title="Keluar"
-                className="w-9 h-9 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#FFF1F2] hover:border-[#FECDD3] text-slate-600 hover:text-[#BE123C] inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shadow-[0_1px_2px_rgba(11,31,75,0.04)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6]"
+                className="w-9 h-9 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#FFF1F2] hover:border-[#FECDD3] text-slate-600 hover:text-[#BE123C] inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -529,23 +537,20 @@ function PortalShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Main Workspace Content */}
         <main id="workspace-top" className="flex-1 flex flex-col scroll-mt-20">
           {children}
         </main>
 
-        {/* Clean Institutional Footer */}
         <footer className="border-t border-[#E2E8F0] bg-white/75 px-6 lg:px-8 py-4 mt-8">
           <div className="max-w-[1360px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-            <span>Unit Penelitian dan Pengabdian kepada Masyarakat • Poltek SSN</span>
+            <span>Pusat Penelitian dan Pengabdian kepada Masyarakat • Poltek SSN</span>
             <span className="font-mono text-[11px] text-slate-400">
-              SIM-PKM • Tahun Akademik 2026
+              SIM-PPM • SOP 28/PS/09/2026
             </span>
           </div>
         </footer>
       </div>
 
-      {/* Shared Guidance Modal */}
       <GuidanceModal isOpen={isGuidanceOpen} onClose={closeGuidanceModal} />
     </div>
   );

@@ -9,7 +9,6 @@ import {
 
 export async function GET(request: NextRequest) {
   const tokenFromReq = extractSessionTokenFromRequest(request);
-
   const session = await getCurrentSession(tokenFromReq);
 
   if (!session) {
@@ -19,37 +18,38 @@ export async function GET(request: NextRequest) {
     );
     errorRes.cookies.set(getSessionCookieName(), '', getSessionCookieOptions(0));
     if (getSessionCookieName() !== SESSION_COOKIE_NAME) {
-      errorRes.cookies.set(SESSION_COOKIE_NAME, '', getSessionCookieOptions(0));
+      errorRes.cookies.set(SESSION_COOKIE_NAME, '', {
+        ...getSessionCookieOptions(0),
+        secure: false,
+      });
     }
     errorRes.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     return errorRes;
   }
 
-  // DTO profil aman tanpa menyertakan password_hash (Anti-BOPLA / ASVS Level 1)
+  const activeRoles = session.user.roles
+    .filter((r) => r.isActive)
+    .map((r) => r.role);
+
+  // DTO profil aman tanpa menyertakan passwordHash, failedLoginAttempts, atau lockedUntil
   const userResponse = {
     id: session.user.id,
-    nip_npm: session.user.nip_npm,
+    nip: session.user.nip,
     email: session.user.email,
-    nama_lengkap: session.user.nama_lengkap,
+    namaLengkap: session.user.namaLengkap,
     gelar: session.user.gelar,
     jabatan: session.user.jabatan ?? null,
     prodi: session.user.prodi,
-    kelompok_keilmuan: session.user.kelompok_keilmuan,
-    kelas: session.user.kelas,
-    no_hp: session.user.no_hp,
-    is_active: session.user.is_active,
-    verification_status: session.user.verification_status ?? 'VERIFIED',
-    availability_status: session.user.availability_status ?? 'AKTIF',
-    roles: session.user.roles.map((r: any) => r.role || r),
-    active_role: session.active_role,
+    kelompokKeilmuan: session.user.kelompokKeilmuan,
+    noHp: session.user.noHp,
+    isActive: session.user.isActive,
+    verificationStatus: session.user.verificationStatus,
+    availabilityStatus: session.user.availabilityStatus,
+    roles: activeRoles,
+    activeRole: session.activeRole,
   };
 
-  const response = NextResponse.json(
-    { user: userResponse },
-    { status: 200 }
-  );
-
-  // Pasang header Cache-Control: no-store (Anti-Browser Cache Leakage OWASP ASVS)
+  const response = NextResponse.json({ user: userResponse }, { status: 200 });
   response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
 
   return response;

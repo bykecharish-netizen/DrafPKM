@@ -20,23 +20,60 @@ async function testCoiGuard() {
   const emptyCheck = await checkConflictOfInterest('', '');
   assert(emptyCheck.hasConflict === true, 'COI Guard menolak masukan kosong (Default Deny)');
 
-  // Uji validasi reviewer assignments (slot range & duplikasi)
-  const invalidSlotTest = await validateReviewerAssignments('dummy-prop-id', [
-    { reviewer_id: 'rev-uuid-1', reviewer_slot: 4 }, // slot 4 > 3
-  ]);
-  assert(!invalidSlotTest.isValid && invalidSlotTest.errors.some(e => e.toLowerCase().includes('slot')), 'Slot > 3 ditolak');
+  // Uji validasi jumlah pereviu wajib tepat 3 orang
+  const lessThanThree = await validateReviewerAssignments(
+    'dummy-prop-id',
+    [{ reviewerId: 'rev-uuid-1', reviewerSlot: 1 }],
+    'actor-kapus'
+  );
+  assert(
+    !lessThanThree.isValid && lessThanThree.errors.some((e) => e.includes('tepat 3')),
+    'Penunjukan kurang dari 3 pereviu ditolak sesuai SOP 28/PS/09/2026'
+  );
 
-  const duplicateSlotTest = await validateReviewerAssignments('dummy-prop-id', [
-    { reviewer_id: 'rev-uuid-1', reviewer_slot: 1 },
-    { reviewer_id: 'rev-uuid-2', reviewer_slot: 1 }, // duplikat slot 1
-  ]);
-  assert(!duplicateSlotTest.isValid && duplicateSlotTest.errors.some(e => e.includes('lebih dari satu kali')), 'Duplikasi slot reviewer ditolak');
+  // Uji validasi reviewer assignments (slot range 1-3 & duplikasi)
+  const invalidSlotTest = await validateReviewerAssignments(
+    'dummy-prop-id',
+    [
+      { reviewerId: 'rev-uuid-1', reviewerSlot: 1 },
+      { reviewerId: 'rev-uuid-2', reviewerSlot: 2 },
+      { reviewerId: 'rev-uuid-3', reviewerSlot: 4 }, // slot 4 > 3
+    ],
+    'actor-kapus'
+  );
+  assert(
+    !invalidSlotTest.isValid && invalidSlotTest.errors.some((e) => e.toLowerCase().includes('slot')),
+    'Slot > 3 ditolak'
+  );
 
-  const duplicateReviewerTest = await validateReviewerAssignments('dummy-prop-id', [
-    { reviewer_id: 'rev-uuid-same', reviewer_slot: 1 },
-    { reviewer_id: 'rev-uuid-same', reviewer_slot: 2 }, // reviewer sama di dua slot
-  ]);
-  assert(!duplicateReviewerTest.isValid && duplicateReviewerTest.errors.some(e => e.includes('lebih dari satu slot')), 'Penelaah yang sama pada multiple slot ditolak');
+  const duplicateSlotTest = await validateReviewerAssignments(
+    'dummy-prop-id',
+    [
+      { reviewerId: 'rev-uuid-1', reviewerSlot: 1 },
+      { reviewerId: 'rev-uuid-2', reviewerSlot: 1 }, // duplikat slot 1
+      { reviewerId: 'rev-uuid-3', reviewerSlot: 3 },
+    ],
+    'actor-kapus'
+  );
+  assert(
+    !duplicateSlotTest.isValid && duplicateSlotTest.errors.some((e) => e.includes('terduplikasi')),
+    'Duplikasi slot pereviu ditolak'
+  );
+
+  const duplicateReviewerTest = await validateReviewerAssignments(
+    'dummy-prop-id',
+    [
+      { reviewerId: 'rev-uuid-same', reviewerSlot: 1 },
+      { reviewerId: 'rev-uuid-same', reviewerSlot: 2 }, // pereviu sama di dua slot
+      { reviewerId: 'rev-uuid-3', reviewerSlot: 3 },
+    ],
+    'actor-kapus'
+  );
+  assert(
+    !duplicateReviewerTest.isValid &&
+      duplicateReviewerTest.errors.some((e) => e.includes('lebih dari satu slot')),
+    'Pereviu yang sama pada multiple slot ditolak'
+  );
 
   console.log(`\n========================================`);
   console.log(`Hasil Pengujian COI Guard: ${passed} Passed, ${failed} Failed`);

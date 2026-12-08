@@ -1,30 +1,30 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { apiUrl, withBasePath } from '@/lib/utils/basePath';
 
 export interface UserProfile {
   id: string;
-  nip_npm: string;
+  nip: string;
   email: string;
-  nama_lengkap: string;
+  namaLengkap: string;
   gelar: string | null;
   jabatan?: string | null;
   prodi: string | null;
-  kelompok_keilmuan: string | null;
-  kelas: string | null;
-  no_hp: string | null;
-  is_active: boolean;
-  verification_status?: string;
-  availability_status?: string;
+  kelompokKeilmuan: string | null;
+  noHp: string | null;
+  isActive: boolean;
+  verificationStatus?: string;
+  availabilityStatus?: string;
   roles: string[];
-  active_role: string;
+  activeRole: string;
 }
 
 interface AuthContextType {
   user: UserProfile | null;
   isLoading: boolean;
-  switchRole: (newRole: string) => Promise<boolean>;
+  switchRole: (targetRole: string) => Promise<boolean>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -42,48 +42,102 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const fetchUser = async () => {
+  const redirectToGateway = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.location.replace(withBasePath('/'));
+    } else {
+      router.replace('/');
+    }
+  }, [router]);
+
+  const fetchUser = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/me', {
+      const res = await fetch(apiUrl('/api/auth/me'), {
         method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' },
       });
 
       if (!res.ok) {
         setUser(null);
-        router.replace('/');
+        redirectToGateway();
         return;
       }
 
       const data = await res.json();
-      setUser(data.user);
+      setUser(data.user ?? null);
     } catch {
       setUser(null);
-      router.replace('/');
+      redirectToGateway();
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [redirectToGateway]);
 
   useEffect(() => {
-    fetchUser();
-  }, []);
+    let cancelled = false;
+    async function loadInitialUser() {
+      try {
+        const res = await fetch(apiUrl('/api/auth/me'), {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache' },
+        });
+
+        if (cancelled) return;
+        if (!res.ok) {
+          setUser(null);
+          redirectToGateway();
+          return;
+        }
+
+        const data = await res.json();
+        if (!cancelled) {
+          setUser(data.user ?? null);
+        }
+      } catch {
+        if (!cancelled) {
+          setUser(null);
+          redirectToGateway();
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+    void loadInitialUser();
+    return () => {
+      cancelled = true;
+    };
+  }, [redirectToGateway]);
 
   const switchRole = async (targetRole: string): Promise<boolean> => {
     try {
-      const res = await fetch('/api/auth/switch-role', {
+      const res = await fetch(apiUrl('/api/auth/switch-role'), {
         method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ targetRole }),
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        setUser((prev) => (prev ? { ...prev, active_role: data.active_role } : null));
-        router.refresh();
-        return true;
+      if (!res.ok) {
+        return false;
       }
-      return false;
+
+      // Paksa pembersihan state frontend dan muat ulang penuh agar tidak ada
+      // data dari peran sebelumnya yang tertinggal di memori browser.
+      setUser(null);
+      if (typeof window !== 'undefined') {
+        window.location.replace(withBasePath('/dashboard'));
+      } else {
+        router.replace('/dashboard');
+        router.refresh();
+      }
+      return true;
     } catch {
       return false;
     }
@@ -91,7 +145,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = async () => {
     try {
-      await fetch('/api/auth/logout', {
+      await fetch(apiUrl('/api/auth/logout'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
@@ -99,15 +153,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         cache: 'no-store',
       });
     } catch {
-      // Tetap lanjutkan pembersihan state dan pengalihan penuh ke beranda
+      // Tetap lanjutkan pembersihan state dan pengalihan penuh ke gerbang
     } finally {
       setUser(null);
-      if (typeof window !== 'undefined') {
-        window.location.replace('/');
-      } else {
-        router.replace('/');
-        router.refresh();
-      }
+      redirectToGateway();
     }
   };
 

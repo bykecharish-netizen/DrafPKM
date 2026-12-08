@@ -1,32 +1,41 @@
 import bcrypt from 'bcryptjs';
 
 /**
- * Nilai Salt Rounds untuk bcrypt hashing sesuai standar OWASP ASVS Level 1 (cost >= 12)
+ * Cost factor bcrypt hashing sesuai OWASP ASVS Level 1 (>= 12).
  */
 export const BCRYPT_SALT_ROUNDS = 12;
 
 /**
- * Batas minimal panjang kata sandi
+ * Panjang kata sandi minimum dan maksimum sesuai OWASP ASVS V2.1.1 - V2.1.3.
+ * Mengizinkan spasi dan seluruh karakter Unicode dalam rentang panjang ini.
  */
-export const MIN_PASSWORD_LENGTH = 8;
+export const MIN_PASSWORD_LENGTH = 12;
+export const MAX_PASSWORD_LENGTH = 128;
 
 /**
- * Daftar kata sandi umum / bocor yang dilarang keras (OWASP ASVS V2.1.7)
+ * Daftar kata sandi umum / lemah yang dilarang keras (OWASP ASVS V2.1.7).
  */
 export const COMMON_PASSWORD_BLACKLIST = new Set([
   'password',
   'password123',
   'password1234',
-  '12345678',
-  '123456789',
-  '1234567890',
-  'admin123',
-  'admin1234',
-  'qwertyuiop',
-  'poltekssn',
+  'password12345',
+  'password123!',
+  'password!@#1',
+  'p@ssword1234',
+  '123456789012',
+  '1234567890123',
+  'qwertyuiopas',
+  'qwerty123456',
+  'admin1234567',
+  'adminadmin12',
+  'letmein12345',
+  'welcome12345',
   'poltekssn123',
-  'p@ssword',
-  'abcdefgh',
+  'poltekssn2026',
+  'indonesia123',
+  'rahasia12345',
+  'abcdefghijkl',
 ]);
 
 export interface PasswordValidationResult {
@@ -36,13 +45,14 @@ export interface PasswordValidationResult {
 
 /**
  * Validasi persyaratan kata sandi sesuai OWASP ASVS V2.1:
- * 1. Minimal 8 karakter
- * 2. Tidak boleh termasuk dalam daftar kata sandi umum/bocor (V2.1.7)
- * 3. Tidak boleh sama persis dengan NIP atau NPM pengguna
+ * 1. Minimal 12 karakter, maksimal 128 karakter (mendukung Unicode dan spasi tanpa modifikasi isi).
+ * 2. Tidak boleh berupa spasi kosong saja dan tidak termasuk daftar kata sandi lemah/umum.
+ * 3. Tidak boleh sama atau mengandung NIP maupun bagian lokal email pengguna.
  */
 export function validatePassword(
   password: string,
-  identifier?: string
+  nip?: string,
+  email?: string
 ): PasswordValidationResult {
   if (!password || typeof password !== 'string') {
     return {
@@ -58,24 +68,50 @@ export function validatePassword(
     };
   }
 
-  const normalized = password.toLowerCase().trim();
-
-  // Cek terhadap daftar kata sandi umum / bocor
-  if (COMMON_PASSWORD_BLACKLIST.has(normalized)) {
+  if (password.length > MAX_PASSWORD_LENGTH) {
     return {
       isValid: false,
-      error:
-        'Kata sandi terlalu umum atau berisiko tinggi (termasuk daftar kata sandi bocor/lemah OWASP ASVS V2.1.7). Silakan gunakan kombinasi yang lebih kuat.',
+      error: `Kata sandi maksimal ${MAX_PASSWORD_LENGTH} karakter.`,
     };
   }
 
-  // Cek kesamaan dengan identifier (NIP/NPM)
-  if (identifier && typeof identifier === 'string') {
-    const cleanId = identifier.toLowerCase().trim();
-    if (normalized === cleanId || normalized.includes(cleanId)) {
+  if (password.trim().length === 0) {
+    return {
+      isValid: false,
+      error: 'Kata sandi tidak boleh hanya berisi spasi.',
+    };
+  }
+
+  const normalizedLower = password.toLowerCase();
+  const collapsedSpaces = normalizedLower.replace(/\s+/g, '');
+
+  if (
+    COMMON_PASSWORD_BLACKLIST.has(normalizedLower) ||
+    COMMON_PASSWORD_BLACKLIST.has(collapsedSpaces)
+  ) {
+    return {
+      isValid: false,
+      error:
+        'Kata sandi terlalu umum atau lemah (OWASP ASVS V2.1.7). Gunakan kombinasi yang lebih kuat dan unik.',
+    };
+  }
+
+  if (nip && typeof nip === 'string') {
+    const cleanNip = nip.toLowerCase().trim();
+    if (cleanNip.length >= 4 && normalizedLower.includes(cleanNip)) {
       return {
         isValid: false,
-        error: 'Kata sandi tidak boleh sama dengan atau mengandung NIP/NPM Anda.',
+        error: 'Kata sandi tidak boleh sama dengan atau mengandung NIP Anda.',
+      };
+    }
+  }
+
+  if (email && typeof email === 'string') {
+    const emailLocal = email.split('@')[0]?.toLowerCase().trim();
+    if (emailLocal && emailLocal.length >= 4 && normalizedLower.includes(emailLocal)) {
+      return {
+        isValid: false,
+        error: 'Kata sandi tidak boleh mengandung alamat email Anda.',
       };
     }
   }
@@ -84,33 +120,33 @@ export function validatePassword(
 }
 
 /**
- * Melakukan one-way salted hashing pada kata sandi menggunakan bcrypt (cost 12)
- * @throws Error jika kata sandi tidak memenuhi kriteria validasi
+ * Melakukan one-way salted hashing dengan bcrypt (cost 12, salt unik per pemanggilan).
  */
 export async function hashPassword(
   password: string,
-  identifier?: string
+  nip?: string,
+  email?: string
 ): Promise<string> {
-  const validation = validatePassword(password, identifier);
+  const validation = validatePassword(password, nip, email);
   if (!validation.isValid) {
     throw new Error(validation.error || 'Kata sandi tidak valid.');
   }
 
-  return bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
+  const salt = await bcrypt.genSalt(BCRYPT_SALT_ROUNDS);
+  return bcrypt.hash(password, salt);
 }
 
 /**
- * Memverifikasi kecocokan kata sandi mentah dengan hash bcrypt
+ * Memverifikasi kecocokan kata sandi mentah terhadap hash bcrypt.
  */
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
-  if (!password || !hash) {
+  if (!password || !hash || password.length > MAX_PASSWORD_LENGTH) {
     return false;
   }
 
   try {
     return await bcrypt.compare(password, hash);
-  } catch (error) {
-    console.error('Kesalahan saat memverifikasi kata sandi:', error);
+  } catch {
     return false;
   }
 }

@@ -1,7 +1,19 @@
 import type { NextConfig } from "next";
 
+const rawBasePath = (process.env.NEXT_PUBLIC_BASE_PATH || "").trim();
+const basePath =
+  rawBasePath && rawBasePath !== "/"
+    ? (rawBasePath.startsWith("/") ? rawBasePath : `/${rawBasePath}`).replace(/\/+$/, "")
+    : undefined;
+
+const useStandaloneOutput =
+  process.env.NEXT_OUTPUT_MODE === "standalone" ||
+  process.env.NEXT_OUTPUT_STANDALONE === "true";
+
 const nextConfig: NextConfig = {
   /* config options here */
+  ...(basePath ? { basePath } : {}),
+  ...(useStandaloneOutput ? { output: "standalone" as const } : {}),
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

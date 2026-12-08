@@ -20,7 +20,8 @@ export default function RoleSwitcher({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const hasMultipleRoles = Array.isArray(roles) && roles.length > 1;
+  const uniqueRoles = Array.from(new Set(Array.isArray(roles) ? roles : []));
+  const hasMultipleRoles = uniqueRoles.length > 1;
 
   useEffect(() => {
     if (!open) return;
@@ -80,7 +81,7 @@ export default function RoleSwitcher({
         <div
           role="listbox"
           aria-label="Daftar peran yang tersedia"
-          className="absolute right-0 mt-2 w-60 rounded-xl bg-white border border-[#E2E8F0] shadow-[0_12px_32px_-8px_rgba(11,31,75,0.16)] py-1.5 z-40"
+          className="absolute right-0 mt-2 w-64 rounded-xl bg-white border border-[#E2E8F0] shadow-[0_12px_32px_-8px_rgba(11,31,75,0.16)] py-1.5 z-40"
         >
           <div className="px-3.5 py-2 border-b border-[#E2E8F0] flex items-center gap-2">
             <Shield className="w-3.5 h-3.5 text-[#C8962E] shrink-0" />
@@ -89,7 +90,7 @@ export default function RoleSwitcher({
             </span>
           </div>
           <div className="py-1">
-            {roles.map((r) => {
+            {uniqueRoles.map((r) => {
               const isSelected = r === activeRole;
               return (
                 <button
@@ -97,13 +98,14 @@ export default function RoleSwitcher({
                   type="button"
                   role="option"
                   aria-selected={isSelected}
+                  disabled={isSwitching}
                   onClick={() => {
                     setOpen(false);
                     if (!isSelected) {
                       onRoleChange(r);
                     }
                   }}
-                  className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                  className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer disabled:opacity-50 ${
                     isSelected
                       ? 'bg-[#F4F7FB] text-[#0B1F4B]'
                       : 'text-slate-700 hover:bg-[#F4F7FB]/70 hover:text-[#0B1F4B]'
@@ -117,7 +119,7 @@ export default function RoleSwitcher({
                       )}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                      Cakupan: {getRoleScopeLabel(r)}
+                      {getRoleScopeLabel(r)}
                     </p>
                   </div>
                   {isSelected && <Check className="w-4 h-4 text-[#1D5FD6] shrink-0" />}

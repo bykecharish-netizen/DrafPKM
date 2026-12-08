@@ -1,204 +1,173 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  ProposalPhase,
+  ProposalStatus,
+  RevisionVerificationStatus,
+  Role,
+} from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { mockStore } from '@/lib/db/mockStore';
 import { requireRole } from '@/lib/rbac/requireRole';
-import { assertProposalInScope } from '@/lib/rbac/scopeFilter';
+import { sanitizeProposalDto } from '@/lib/rbac/dto';
+import {
+  NO_CACHE_HEADERS,
+  PROPOSAL_DETAIL_INCLUDE,
+  addDays,
+  fetchScopedProposalOr404,
+} from '@/lib/rbac/proposalHelpers';
 import { saveProposalFile, FileValidationError } from '@/lib/security/storage';
-import { sanitizePlainText, isSafeUrl } from '@/lib/security/sanitization';
+import { createSanitizedProposalFile } from '@/services/documentService';
+import { sanitizePlainText } from '@/lib/security/sanitization';
 import { logAuditEvent } from '@/lib/security/audit';
-import { Role } from '@prisma/client';
 
+const ALLOWED_REVISION_STATUSES = new Set<ProposalStatus>([
+  ProposalStatus.REVISI_HASIL_REVIU,
+  ProposalStatus.DIKEMBALIKAN_KAPRODI,
+  ProposalStatus.DIKEMBALIKAN_KELENGKAPAN,
+  ProposalStatus.DIKEMBALIKAN_ANGGARAN_POK,
+  ProposalStatus.DIKEMBALIKAN_DISPOSISI_DIREKTUR,
+]);
+
+/**
+ * POST /api/proposals/[id]/revision
+ * Unggah berkas revisi PDF oleh PEMOHON (wajib multipart/form-data & kepemilikan sah).
+ */
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-
-  const authResult = await requireRole(
-    request,
-    [Role.PENGUSUL],
-    `UPLOAD_REVISION_${id}`
-  );
-
+  const authResult = await requireRole(request, [Role.PEMOHON], `UPLOAD_REVISION_${id}`);
   if (!authResult.authorized) {
     return authResult.response;
   }
 
   const { user, session, clientIp } = authResult;
+  const scoped = await fetchScopedProposalOr404(id, session, 'UPLOAD_REVISION', clientIp);
+  if (!scoped.ok) {
+    return scoped.response;
+  }
 
-  // 1. Verifikasi Otorisasi Berkas Sisi Server (Anti-IDOR / BOLA)
-  const isAllowed = await assertProposalInScope(
-    id,
-    session,
-    'UPLOAD_REVISION',
-    clientIp
-  );
+  const { proposal } = scoped;
 
-  if (!isAllowed) {
+  if (proposal.pemohonId !== user.id) {
     return NextResponse.json(
-      { error: 'Akses ditolak: Anda tidak memiliki wewenang atas proposal ini' },
-      { status: 403 }
+      { error: 'Akses ditolak: Hanya Pemohon pemilik proposal yang dapat mengunggah revisi.' },
+      { status: 403, headers: NO_CACHE_HEADERS }
     );
   }
 
-  // 2. Ambil Proposal dari Basis Data
-  let proposal: any = null;
-  try {
-    proposal = await prisma.proposal.findUnique({
-      where: { id },
-    });
-  } catch {
-    proposal = mockStore.proposals.find((p) => p.id === id);
-  }
-
-  if (!proposal) {
+  if (!ALLOWED_REVISION_STATUSES.has(proposal.status)) {
     return NextResponse.json(
-      { error: 'Proposal tidak ditemukan' },
-      { status: 404 }
+      { error: `Proposal pada status '${proposal.status}' tidak sedang membutuhkan revisi.` },
+      { status: 409, headers: NO_CACHE_HEADERS }
     );
   }
 
-  // 3. Aturan Bisnis Ketat: HANYA jika status membutuhkan revisi dan skor_rata_rata < 60
-  // Tolak dengan HTTP 403 Forbidden jika skor >= 60
-  if (proposal.skor_rata_rata !== null && proposal.skor_rata_rata >= 60) {
-    await logAuditEvent({
-      actor_id: user.id,
-      active_role: Role.PENGUSUL,
-      ip_address: clientIp,
-      action_type: 'REVISION_BLOCKED_SCORE_EXCEEDS_THRESHOLD',
-      target_id: proposal.id,
-      status_code: 403,
-      details: `Percobaan unggah revisi ditolak: Skor rata-rata proposal adalah ${proposal.skor_rata_rata} (>= 60). Revisi hanya diizinkan untuk skor < 60.`,
-    });
-
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('multipart/form-data')) {
     return NextResponse.json(
-      {
-        error: `Akses ditolak: Unggah berkas revisi hanya diizinkan apabila skor evaluasi di bawah 60. Skor berkas ini adalah ${proposal.skor_rata_rata}.`,
-      },
-      { status: 403 }
+      { error: 'Unggah berkas revisi wajib menggunakan multipart/form-data berformat PDF.' },
+      { status: 415, headers: NO_CACHE_HEADERS }
     );
   }
-
-  const isRevisionStatus =
-    proposal.status === 'REVISI' ||
-    (proposal.skor_rata_rata !== null && proposal.skor_rata_rata < 60);
-
-  if (!isRevisionStatus) {
-    return NextResponse.json(
-      {
-        error: 'Proposal ini tidak dalam status yang membutuhkan revisi.',
-      },
-      { status: 400 }
-    );
-  }
-
-  // 4. Proses Berkas Revisi
-  const contentType = request.headers.get('content-type') || '';
-  let newFileUrl = '';
-  let catatanRevisi = '';
 
   try {
-    if (contentType.includes('multipart/form-data')) {
-      const formData = await request.formData();
-      const file = formData.get('file') as File | null;
-      catatanRevisi = (formData.get('catatan_revisi') as string) || '';
+    const formData = await request.formData();
+    const file = formData.get('file') as File | null;
+    const rawCatatan = formData.get('catatanRevisi');
+    const catatanRevisi =
+      typeof rawCatatan === 'string' ? sanitizePlainText(rawCatatan).slice(0, 1000) : '';
 
-      if (!file) {
-        return NextResponse.json(
-          { error: 'Berkas revisi PDF wajib diunggah' },
-          { status: 400 }
-        );
-      }
-
-      if (!file.name.toLowerCase().endsWith('.pdf')) {
-        return NextResponse.json(
-          { error: 'Hanya berkas format .PDF yang diizinkan' },
-          { status: 415 }
-        );
-      }
-
-      if (file.type && file.type.toLowerCase().split(';')[0].trim() !== 'application/pdf') {
-        return NextResponse.json(
-          { error: `Tipe media '${file.type}' tidak didukung. Hanya application/pdf yang diizinkan.` },
-          { status: 415 }
-        );
-      }
-
-      const fileBuffer = Buffer.from(await file.arrayBuffer());
-      const saved = await saveProposalFile(fileBuffer, file.name, 'revisions', file.type);
-      newFileUrl = saved.fileUrl;
-    } else {
-      const body = await request.json();
-      newFileUrl = body.file_url;
-      catatanRevisi = body.catatan_revisi || '';
-    }
-
-    // Sanitasi catatan revisi
-    catatanRevisi = sanitizePlainText(catatanRevisi);
-
-    if (!newFileUrl) {
+    if (!file) {
       return NextResponse.json(
-        { error: 'Tautan atau berkas revisi wajib disertakan' },
-        { status: 400 }
+        { error: 'Berkas revisi PDF wajib diunggah' },
+        { status: 400, headers: NO_CACHE_HEADERS }
       );
     }
 
-    // Validasi Safe URL
-    if (!isSafeUrl(newFileUrl)) {
-      return NextResponse.json(
-        {
-          error:
-            'Tautan berkas dokumen tidak aman. Hanya protokol https:// atau path internal (/api/, /uploads/) yang diizinkan.',
-        },
-        { status: 400 }
-      );
+    const fileBuffer = Buffer.from(await file.arrayBuffer());
+    const saved = await saveProposalFile(fileBuffer, file.name, 'revisions', file.type);
+    const savedSanitized = await createSanitizedProposalFile(fileBuffer, file.name);
+
+    const now = new Date();
+    let nextFase = proposal.fase;
+    let nextStatus: ProposalStatus = ProposalStatus.MENUNGGU_VERIFIKASI_REVISI;
+    let extraFields: Record<string, Date> = {};
+
+    if (proposal.status === ProposalStatus.REVISI_HASIL_REVIU) {
+      nextFase = ProposalPhase.FASE_3_REVIU_DAN_REVISI;
+      nextStatus = ProposalStatus.MENUNGGU_VERIFIKASI_REVISI;
+      extraFields = {
+        slaCekRevisiMulaiAt: now,
+        slaCekRevisiBatasAt: addDays(now, 1),
+      };
+    } else if (proposal.status === ProposalStatus.DIKEMBALIKAN_KAPRODI) {
+      nextFase = ProposalPhase.FASE_1_PENGAJUAN_DAN_VALIDASI;
+      nextStatus = ProposalStatus.MENUNGGU_VALIDASI_KAPRODI;
+    } else if (proposal.status === ProposalStatus.DIKEMBALIKAN_KELENGKAPAN) {
+      nextFase = ProposalPhase.FASE_1_PENGAJUAN_DAN_VALIDASI;
+      nextStatus = ProposalStatus.MENUNGGU_VERIFIKASI_KELENGKAPAN;
+    } else if (proposal.status === ProposalStatus.DIKEMBALIKAN_ANGGARAN_POK) {
+      nextFase = ProposalPhase.FASE_2_ANGGARAN_DAN_PENUGASAN_REVIU;
+      nextStatus = ProposalStatus.MENUNGGU_CEK_ANGGARAN_POK;
+    } else if (proposal.status === ProposalStatus.DIKEMBALIKAN_DISPOSISI_DIREKTUR) {
+      nextFase = ProposalPhase.FASE_4_NOTA_DINAS_DAN_DISPOSISI;
+      nextStatus = ProposalStatus.MENUNGGU_DRAF_NOTA_DINAS;
     }
 
-    // 5. Perbarui Proposal
-    let updated: any = null;
-    try {
-      updated = await prisma.proposal.update({
-        where: { id },
+    const updated = await prisma.$transaction(async (tx) => {
+      if (nextStatus === ProposalStatus.MENUNGGU_VERIFIKASI_REVISI) {
+        await tx.proposalReviewer.updateMany({
+          where: { proposalId: proposal.id },
+          data: { statusVerifikasiRevisi: RevisionVerificationStatus.BELUM_DIVERIFIKASI },
+        });
+      }
+
+      return tx.proposal.update({
+        where: { id: proposal.id },
         data: {
-          file_url: newFileUrl,
-          sanitized_file_url: newFileUrl,
-          status: 'MENUNGGU_VALIDASI_PRODI', // Alur kembali ke validasi atau penelaahan
+          fileUrl: saved.fileUrl,
+          sanitizedFileUrl: savedSanitized.fileUrl,
+          fase: nextFase,
+          status: nextStatus,
+          ...extraFields,
         },
+        include: PROPOSAL_DETAIL_INCLUDE,
       });
-    } catch {
-      proposal.file_url = newFileUrl;
-      proposal.sanitized_file_url = newFileUrl;
-      proposal.status = 'MENUNGGU_VALIDASI_PRODI';
-      updated = proposal;
-    }
+    });
 
-    // 6. Catat ke Audit Log
     await logAuditEvent({
-      actor_id: user.id,
-      active_role: Role.PENGUSUL,
-      ip_address: clientIp,
-      action_type: 'UPLOAD_REVISION',
-      target_id: proposal.id,
-      status_code: 200,
-      details: `Pengusul mengunggah berkas revisi untuk proposal '${proposal.judul}'. Catatan: ${catatanRevisi || '-'}`,
+      actorId: user.id,
+      activeRole: Role.PEMOHON,
+      action: 'SOP_REVISION_UPLOADED',
+      targetType: 'PROPOSAL',
+      targetId: proposal.id,
+      fromStatus: proposal.status,
+      toStatus: nextStatus,
+      metadata: {
+        catatanRevisi: catatanRevisi || null,
+      },
+      ipAddress: clientIp,
     });
 
-    return NextResponse.json({
-      success: true,
-      message: 'Berkas revisi berhasil diunggah dan diajukan kembali ke program studi',
-      data: updated,
-    });
-  } catch (error: any) {
-    if (error instanceof FileValidationError || error.name === 'FileValidationError') {
+    return NextResponse.json(
+      {
+        success: true,
+        message: 'Berkas revisi PDF berhasil diunggah dan diajukan untuk pemeriksaan.',
+        data: sanitizeProposalDto(updated, Role.PEMOHON, user.id),
+      },
+      { status: 200, headers: NO_CACHE_HEADERS }
+    );
+  } catch (error: unknown) {
+    if (error instanceof FileValidationError) {
       return NextResponse.json(
         { error: error.message },
-        { status: error.statusCode || 415 }
+        { status: error.statusCode, headers: NO_CACHE_HEADERS }
       );
     }
-    console.error('Error saat mengunggah revisi:', error);
     return NextResponse.json(
-      { error: error.message || 'Gagal memproses unggah revisi' },
-      { status: 500 }
+      { error: 'Gagal memproses unggah revisi proposal' },
+      { status: 500, headers: NO_CACHE_HEADERS }
     );
   }
 }

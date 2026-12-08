@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,14 +12,13 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
+import { apiUrl, withBasePath } from '@/lib/utils/basePath';
 
 const inputBaseClass =
   'w-full h-11 px-3.5 text-[13.5px] rounded-xl border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:border-[#0284C7] focus:ring-4 focus:ring-sky-500/10 focus:outline-none transition-all';
 
 export default function RegisterForm() {
-  const router = useRouter();
-
-  const [nipNpm, setNipNpm] = useState('');
+  const [nip, setNip] = useState('');
   const [email, setEmail] = useState('');
   const [noHp, setNoHp] = useState('');
   const [password, setPassword] = useState('');
@@ -31,7 +29,8 @@ export default function RegisterForm() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const hasMinLength = password.length >= 8;
+  const hasMinLength = password.length >= 12;
+  const hasMaxLength = password.length <= 128;
   const passwordsMatch = confirmPassword.length > 0 && password === confirmPassword;
   const passwordsMismatch = confirmPassword.length > 0 && password !== confirmPassword;
 
@@ -40,13 +39,18 @@ export default function RegisterForm() {
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    if (nipNpm.trim().length < 5) {
-      setErrorMessage('NIP atau NPM wajib diisi minimal 5 karakter.');
+    if (!/^[0-9]{5,20}$/.test(nip.trim())) {
+      setErrorMessage('NIP wajib berupa 5 hingga 20 digit angka resmi.');
       return;
     }
 
-    if (password.length < 8) {
-      setErrorMessage('Kata sandi minimal harus 8 karakter.');
+    if (password.length < 12) {
+      setErrorMessage('Kata sandi minimal harus 12 karakter.');
+      return;
+    }
+
+    if (password.length > 128) {
+      setErrorMessage('Kata sandi maksimal 128 karakter.');
       return;
     }
 
@@ -58,15 +62,17 @@ export default function RegisterForm() {
     setIsLoading(true);
 
     try {
-      const res = await fetch('/api/auth/register', {
+      const res = await fetch(apiUrl('/api/auth/register'), {
         method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          nip_npm: nipNpm.trim(),
+          nip: nip.trim(),
           email: email.trim(),
-          no_hp: noHp.trim() || undefined,
+          noHp: noHp.trim() || undefined,
           password,
         }),
       });
@@ -79,7 +85,9 @@ export default function RegisterForm() {
 
       setSuccessMessage(data.message || 'Registrasi akun berhasil!');
       setTimeout(() => {
-        router.push('/login');
+        if (typeof window !== 'undefined') {
+          window.location.assign(withBasePath('/login'));
+        }
       }, 2000);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Terjadi kesalahan sistem';
@@ -91,10 +99,9 @@ export default function RegisterForm() {
 
   return (
     <div className="min-h-screen flex flex-col justify-between font-sans text-slate-800 antialiased selection:bg-sky-100 selection:text-sky-900 relative overflow-x-hidden">
-      {/* Fixed Fullscreen Background: Tetap penuh saat di-scroll, bendera Poltek SSN jelas di sisi kanan */}
       <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none select-none bg-[#071933]">
         <img
-          src="/images/bg-poltekssn.jpeg"
+          src={withBasePath('/images/bg-poltekssn.jpg')}
           alt="Latar Belakang Poltek SSN"
           className="w-full h-full object-cover object-right"
         />
@@ -113,40 +120,35 @@ export default function RegisterForm() {
         </Link>
       </header>
 
-      {/* Main Form Container: Anchored left on desktop so Poltek SSN flag on the right remains unobstructed */}
       <main className="min-h-screen flex items-center justify-center lg:justify-start lg:pl-14 xl:pl-24 px-4 sm:px-6 py-24 relative z-10">
         <section className="w-full max-w-[500px] bg-white/97 backdrop-blur-xl border border-white/80 shadow-[0_24px_60px_rgba(6,30,69,0.32)] rounded-2xl overflow-hidden my-auto">
-          {/* Thin Institutional Top Accent */}
           <div className="h-[3px] w-full bg-gradient-to-r from-[#061E45] via-[#0284C7] to-[#F59E0B]" />
 
           <div className="p-6 sm:p-8">
-            {/* Header */}
             <div className="flex items-center gap-3.5 pb-5 border-b border-slate-100">
               <img
-                src="/images/logo-poltekssn.png"
+                src={withBasePath('/images/logo-poltekssn.png')}
                 alt="Logo Resmi Poltek SSN"
                 className="w-11 h-11 object-contain shrink-0"
               />
               <div className="min-w-0">
                 <h1 className="text-xl font-bold text-[#0F172A] tracking-tight leading-tight">
-                  Aktivasi Akun Baru
+                  Aktivasi Akun Dosen
                 </h1>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  SIM-PKM Politeknik Siber dan Sandi Negara
+                  SIM-PPM Politeknik Siber dan Sandi Negara
                 </p>
               </div>
             </div>
 
-            {/* Info Provisioning Otomatis */}
             <div className="mt-5 px-3.5 py-2.5 rounded-xl bg-sky-50/70 border border-sky-200/70 flex items-start gap-2.5 text-xs text-slate-600">
               <ShieldCheck className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                Data diri dan peran Anda diverifikasi otomatis dari{' '}
-                <strong>Master SDM / Siakad</strong> sesuai NIP/NPM.
+                NIP dan email dinas diverifikasi terhadap <strong>Master Pegawai</strong> aktif.
+                Peran awal <strong>Pemohon</strong> ditetapkan otomatis oleh server.
               </p>
             </div>
 
-            {/* Alert Sukses */}
             {successMessage && (
               <div
                 role="status"
@@ -157,7 +159,6 @@ export default function RegisterForm() {
               </div>
             )}
 
-            {/* Alert Error */}
             {errorMessage && (
               <div
                 role="alert"
@@ -169,33 +170,25 @@ export default function RegisterForm() {
             )}
 
             <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
-              {/* NIP / NPM */}
               <div className="space-y-1.5">
-                <label
-                  htmlFor="reg-nip-npm"
-                  className="block text-xs font-medium text-slate-600"
-                >
-                  Nomor Induk (NIP / NPM) <span className="text-rose-500">*</span>
+                <label htmlFor="reg-nip" className="block text-xs font-medium text-slate-600">
+                  NIP Pegawai / Dosen <span className="text-rose-500">*</span>
                 </label>
                 <input
-                  id="reg-nip-npm"
+                  id="reg-nip"
                   type="text"
                   required
                   autoComplete="username"
-                  placeholder="Contoh: 2423102007 atau 198705122011011005"
+                  placeholder="Contoh: 199103052018021007"
                   className={`${inputBaseClass} font-mono`}
-                  value={nipNpm}
-                  onChange={(e) => setNipNpm(e.target.value)}
+                  value={nip}
+                  onChange={(e) => setNip(e.target.value)}
                 />
               </div>
 
-              {/* Kontak */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="reg-email"
-                    className="block text-xs font-medium text-slate-600"
-                  >
+                  <label htmlFor="reg-email" className="block text-xs font-medium text-slate-600">
                     Email Dinas <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -211,10 +204,7 @@ export default function RegisterForm() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="reg-hp"
-                    className="block text-xs font-medium text-slate-600"
-                  >
+                  <label htmlFor="reg-hp" className="block text-xs font-medium text-slate-600">
                     No. WhatsApp <span className="text-slate-400 font-normal">(Opsional)</span>
                   </label>
                   <input
@@ -229,7 +219,6 @@ export default function RegisterForm() {
                 </div>
               </div>
 
-              {/* Kata Sandi */}
               <div className="pt-1 space-y-2">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div className="space-y-1.5">
@@ -245,7 +234,7 @@ export default function RegisterForm() {
                         type={showPassword ? 'text' : 'password'}
                         required
                         autoComplete="new-password"
-                        placeholder="Minimal 8 karakter"
+                        placeholder="Minimal 12 karakter"
                         className={`${inputBaseClass} pr-10`}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
@@ -289,15 +278,16 @@ export default function RegisterForm() {
                   </div>
                 </div>
 
-                {/* Clean Inline Password Checklist */}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] pt-0.5">
                   <span
                     className={`inline-flex items-center gap-1 ${
-                      hasMinLength ? 'text-emerald-600 font-medium' : 'text-slate-400'
+                      hasMinLength && hasMaxLength
+                        ? 'text-emerald-600 font-medium'
+                        : 'text-slate-400'
                     }`}
                   >
                     <Check className="w-3.5 h-3.5" />
-                    <span>Minimal 8 karakter</span>
+                    <span>12–128 karakter (mendukung spasi &amp; Unicode)</span>
                   </span>
                   <span
                     className={`inline-flex items-center gap-1 ${
@@ -316,7 +306,6 @@ export default function RegisterForm() {
                 </div>
               </div>
 
-              {/* Submit Button */}
               <div className="pt-2">
                 <button
                   type="submit"
@@ -338,7 +327,6 @@ export default function RegisterForm() {
               </div>
             </form>
 
-            {/* Footer */}
             <footer className="border-t border-slate-100 pt-5 mt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
               <div>
                 Sudah memiliki akun?{' '}
@@ -346,7 +334,7 @@ export default function RegisterForm() {
                   Masuk ke Portal
                 </Link>
               </div>
-              <span className="text-[11px] text-slate-400">Unit PPM • Poltek SSN 2026</span>
+              <span className="text-[11px] text-slate-400">Unit PPM • SOP 28/PS/09/2026</span>
             </footer>
           </div>
         </section>

@@ -30,27 +30,27 @@ export async function POST(request: NextRequest) {
   }
 
   if (sessionToken) {
-    // Ambil informasi sesi sebelum dihapus untuk pencatatan audit log
     const session = await validateSession(sessionToken);
 
-    // 1. Hapus rekaman sesi di basis data
     await destroySession(sessionToken);
 
-    // 2. Catat aktivitas logout ke audit log
     if (session) {
       await logAuditEvent({
-        actor_id: session.user.id,
-        active_role: session.active_role,
-        ip_address: clientIp,
-        action_type: 'LOGOUT',
-        target_id: session.id,
-        status_code: 200,
-        details: `Pengguna ${session.user.nama_lengkap} (${session.user.nip_npm}) berhasil keluar. Sesi ditutup.`,
+        actorId: session.user.id,
+        activeRole: session.activeRole,
+        action: 'LOGOUT',
+        targetType: 'SESSION',
+        targetId: session.id,
+        fromStatus: session.activeRole,
+        toStatus: 'DESTROYED',
+        metadata: {
+          nip: session.user.nip,
+        },
+        ipAddress: clientIp,
       });
     }
   }
 
-  // 3. Bersihkan cookie sesi di peramban
   await clearSessionCookie();
 
   const response = NextResponse.json(

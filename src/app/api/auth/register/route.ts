@@ -1,285 +1,217 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
+import { Prisma, Role, VerificationStatus, AvailabilityStatus } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { mockStore } from '@/lib/db/mockStore';
 import { hashPassword, validatePassword } from '@/lib/auth/password';
-import { logAuditEvent, extractClientIp, sanitizeLogInput } from '@/lib/security/audit';
-import { verifyMasterRegistrationEligibility, findMasterEntity } from '@/services/profileService';
-import { Role } from '@prisma/client';
+import { extractClientIp, logAuditEvent, sanitizeLogInput } from '@/lib/security/audit';
+import { registerSchema } from '@/lib/validation/authSchemas';
 
-const registerSchema = z
-  .object({
-    role_type: z
-      .enum(['TARUNA', 'DOSEN_PENGUSUL', 'REVIEWER', 'KAPRODI'])
-      .optional(),
-    nip_npm: z
-      .string()
-      .trim()
-      .min(5, 'NIP/NPM minimal 5 karakter')
-      .max(30, 'NIP/NPM maksimal 30 karakter'),
-    email: z
-      .string()
-      .trim()
-      .email('Format email tidak valid')
-      .max(100, 'Email maksimal 100 karakter'),
-    nama_lengkap: z
-      .string()
-      .trim()
-      .min(3, 'Nama lengkap minimal 3 karakter')
-      .max(150, 'Nama lengkap maksimal 150 karakter')
-      .optional(),
-    gelar: z.string().trim().max(50).optional(),
-    prodi: z.string().trim().min(2, 'Program studi wajib dipilih').optional(),
-    kelompok_keilmuan: z.string().trim().max(100).optional(),
-    kelas: z.string().trim().max(20).optional(),
-    no_hp: z
-      .string()
-      .trim()
-      .regex(/^(08|\+628)[0-9]{8,12}$/, 'Format nomor HP tidak valid (contoh: 081234567890)')
-      .optional()
-      .or(z.literal('')),
-    password: z
-      .string()
-      .min(8, 'Kata sandi minimal 8 karakter')
-      .max(128, 'Kata sandi maksimal 128 karakter'),
-  })
-  .strict();
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+};
+
+const GENERIC_REGISTER_ERROR =
+  'Data registrasi tidak dapat diverifikasi atau tidak memenuhi syarat pendaftaran. Hubungi Pusat PPM.';
 
 export async function POST(request: NextRequest) {
   const clientIp = extractClientIp(request);
 
   try {
-    const rawBody = await request.json();
-    const parseResult = registerSchema.safeParse(rawBody);
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: 'Format permintaan tidak valid' },
+        { status: 400, headers: NO_CACHE_HEADERS }
+      );
+    }
 
+    // Normalisasi ringan hanya jika client lama mengirim nip_npm tanpa nip;
+    // field role / role_type / isActive sengaja dibiarkan agar ditolak .strict() (anti Mass Assignment).
+    if (typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)) {
+      const obj = rawBody as Record<string, unknown>;
+      if (obj.nip === undefined && typeof obj.nip_npm === 'string') {
+        obj.nip = obj.nip_npm;
+        delete obj.nip_npm;
+      }
+      if (obj.noHp === undefined && typeof obj.no_hp === 'string') {
+        obj.noHp = obj.no_hp;
+        delete obj.no_hp;
+      }
+    }
+
+    const parseResult = registerSchema.safeParse(rawBody);
     if (!parseResult.success) {
       return NextResponse.json(
         {
           error: parseResult.error.issues[0]?.message || 'Data registrasi tidak valid',
-          details: parseResult.error.flatten(),
         },
-        { status: 400 }
+        { status: 400, headers: NO_CACHE_HEADERS }
       );
     }
 
-    const {
-      role_type,
-      nip_npm,
-      email,
-      nama_lengkap,
-      gelar,
-      prodi,
-      kelompok_keilmuan,
-      kelas,
-      no_hp,
-      password,
-    } = parseResult.data;
+    const { nip, email, noHp, password } = parseResult.data;
+    const cleanNip = sanitizeLogInput(nip);
 
-    const cleanIdentifier = sanitizeLogInput(nip_npm);
-
-    // 1. Verifikasi Master SDM / Siakad & Identity-Driven Role Provisioning (Kontrol 2.3.1)
-    let verifiedMaster = findMasterEntity(nip_npm);
-
-    if (role_type) {
-      const eligibility = verifyMasterRegistrationEligibility(nip_npm, role_type);
-      if (!eligibility.eligible) {
-        await logAuditEvent({
-          actor_id: null,
-          active_role: null,
-          ip_address: clientIp,
-          action_type: 'REGISTER_UNAUTHORIZED_IDENTITY_ATTEMPT',
-          target_id: cleanIdentifier,
-          status_code: 403,
-          details: `Upaya pendaftaran ditolak: ${eligibility.reason}`,
-        });
-
-        return NextResponse.json(
-          { error: eligibility.reason },
-          { status: 403 }
-        );
-      }
-      verifiedMaster = eligibility.masterData!;
-    } else if (!verifiedMaster) {
-      const reason = `NIP/NPM '${nip_npm}' tidak terdaftar dalam basis data Master SDM / Siakad Poltek SSN. Hubungi Bagian Administrasi Akademik.`;
-      await logAuditEvent({
-        actor_id: null,
-        active_role: null,
-        ip_address: clientIp,
-        action_type: 'REGISTER_UNAUTHORIZED_IDENTITY_ATTEMPT',
-        target_id: cleanIdentifier,
-        status_code: 403,
-        details: `Upaya pendaftaran ditolak: ${reason}`,
-      });
-
-      return NextResponse.json(
-        { error: reason },
-        { status: 403 }
-      );
-    }
-
-    // Petakan seluruh peran sah dari Master SDM/Siakad (sehingga Kaprodi & Reviewer tetap otomatis memiliki PENGUSUL)
-    const validRoleEnumSet = new Set<string>(Object.values(Role));
-    const provisionedRoles: Role[] = verifiedMaster.allowed_roles
-      .filter((r) => validRoleEnumSet.has(r))
-      .map((r) => r as Role);
-
-    if (provisionedRoles.length === 0) {
-      provisionedRoles.push(Role.PENGUSUL);
-    }
-
-    const primaryRole: Role = provisionedRoles.includes(Role.PENGUSUL)
-      ? Role.PENGUSUL
-      : provisionedRoles[0];
-
-    // 2. Validasi Kebijakan Kata Sandi (Anti-Weak & Anti-Leaked Password ASVS V2.1.7)
-    const passValidation = validatePassword(password, nip_npm);
+    // 1. Validasi kebijakan kata sandi ASVS V2 (>= 12 karakter, anti-weak, anti-NIP/email)
+    const passValidation = validatePassword(password, nip, email);
     if (!passValidation.isValid) {
       return NextResponse.json(
-        { error: passValidation.error },
-        { status: 400 }
+        { error: passValidation.error || 'Kata sandi tidak memenuhi syarat keamanan.' },
+        { status: 400, headers: NO_CACHE_HEADERS }
       );
     }
 
-    // Gunakan data master untuk atribut profil terverifikasi (Auto-Fill Master Profil)
-    const finalNama = verifiedMaster.nama_lengkap || (nama_lengkap ? nama_lengkap.trim() : '');
-    const finalGelar = verifiedMaster.gelar || gelar || null;
-    const finalJabatan = verifiedMaster.jabatan || null;
-    const finalProdi = verifiedMaster.prodi || (prodi ? prodi.trim() : '');
-    const finalKelompok = verifiedMaster.kelompok_keilmuan || kelompok_keilmuan || null;
-    const finalKelas = verifiedMaster.kelas || (kelas ? kelas.trim() : null);
+    // 2. Verifikasi kecocokan nip + email terhadap MasterPegawai yang statusAktif = true
+    const masterPegawai = await prisma.masterPegawai.findUnique({
+      where: { nip },
+    });
 
-    // 3. Periksa apakah NIP/NPM atau Email sudah terdaftar
-    let isDuplicate = false;
-    try {
-      const existing = await prisma.user.findFirst({
-        where: {
-          OR: [
-            { nip_npm },
-            { email: { equals: email, mode: 'insensitive' } },
-          ],
-        },
-      });
-      if (existing) isDuplicate = true;
-    } catch {
-      isDuplicate = mockStore.users.some(
-        (u) =>
-          u.nip_npm === nip_npm ||
-          u.email.toLowerCase() === email.toLowerCase()
-      );
-    }
+    const isMasterMatch =
+      !!masterPegawai &&
+      masterPegawai.statusAktif === true &&
+      masterPegawai.isDosen === true &&
+      masterPegawai.email.toLowerCase() === email.toLowerCase();
 
-    if (isDuplicate) {
+    if (!isMasterMatch) {
       await logAuditEvent({
-        actor_id: null,
-        active_role: null,
-        ip_address: clientIp,
-        action_type: 'REGISTER_DUPLICATE_ATTEMPT',
-        target_id: cleanIdentifier,
-        status_code: 409,
-        details: `Upaya registrasi gagal: NIP/NPM atau email '${cleanIdentifier}' sudah terdaftar di sistem.`,
+        actorId: null,
+        activeRole: null,
+        action: 'REGISTER_REJECTED',
+        targetType: 'AUTH',
+        targetId: cleanNip,
+        metadata: {
+          reason: !masterPegawai
+            ? 'NIP_NOT_IN_MASTER_PEGAWAI'
+            : !masterPegawai.statusAktif
+            ? 'MASTER_PEGAWAI_INACTIVE'
+            : !masterPegawai.isDosen
+            ? 'NOT_DOSEN'
+            : 'EMAIL_MISMATCH',
+        },
+        ipAddress: clientIp,
       });
 
       return NextResponse.json(
-        { error: 'NIP/NPM atau email sudah terdaftar di sistem.' },
-        { status: 409 }
+        { error: GENERIC_REGISTER_ERROR },
+        { status: 403, headers: NO_CACHE_HEADERS }
       );
     }
 
-    // 4. Hash Password dengan bcrypt cost 12
-    const password_hash = await hashPassword(password, nip_npm);
+    // 3. Periksa duplikasi akun terdaftar tanpa membocorkan status enumerasi keluar
+    const existingUser = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { nip },
+          { email: { equals: masterPegawai.email, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true },
+    });
 
-    // 5. Simpan User Baru ke Database / MockStore
-    let newUser: {
-      id: string;
-      nip_npm: string;
-      nama_lengkap: string;
-    };
-    try {
-      newUser = await prisma.user.create({
-        data: {
-          nip_npm,
-          email: email.toLowerCase(),
-          password_hash,
-          nama_lengkap: finalNama,
-          gelar: finalGelar,
-          jabatan: finalJabatan,
-          prodi: finalProdi,
-          kelompok_keilmuan: finalKelompok,
-          kelas: finalKelas,
-          no_hp: no_hp || null,
-          is_active: true,
-          verification_status: 'PENDING_VERIFICATION',
-          availability_status: 'AKTIF',
-          roles: {
-            create: provisionedRoles.map((r) => ({ role: r })),
-          },
-        },
-        include: {
-          roles: true,
-        },
+    if (existingUser) {
+      await logAuditEvent({
+        actorId: null,
+        activeRole: null,
+        action: 'REGISTER_REJECTED',
+        targetType: 'AUTH',
+        targetId: cleanNip,
+        metadata: { reason: 'ALREADY_REGISTERED' },
+        ipAddress: clientIp,
       });
-    } catch {
-      const newMockId = `u-new-${Date.now()}`;
-      const mockCreated = {
-        id: newMockId,
-        nip_npm,
-        email: email.toLowerCase(),
-        password_hash,
-        nama_lengkap: finalNama,
-        gelar: finalGelar,
-        jabatan: finalJabatan,
-        prodi: finalProdi,
-        kelompok_keilmuan: finalKelompok,
-        kelas: finalKelas,
-        no_hp: no_hp || null,
-        is_active: true,
-        verification_status: 'PENDING_VERIFICATION' as const,
-        availability_status: 'AKTIF' as const,
-        created_at: new Date(),
-        roles: provisionedRoles.map((r, idx) => ({
-          id: `r-new-${Date.now()}-${idx}`,
-          user_id: newMockId,
-          role: r,
-        })),
-      };
-      mockStore.users.push(mockCreated);
-      newUser = mockCreated;
+
+      return NextResponse.json(
+        { error: GENERIC_REGISTER_ERROR },
+        { status: 403, headers: NO_CACHE_HEADERS }
+      );
     }
 
-    // 4. Catat ke Audit Log Permanen
+    // 4. Hash kata sandi dengan bcrypt salt unik (cost 12)
+    const passwordHash = await hashPassword(password, nip, masterPegawai.email);
+
+    // 5. Tetapkan peran awal secara otomatis di server (PEMOHON untuk dosen)
+    const newUser = await prisma.user.create({
+      data: {
+        nip: masterPegawai.nip,
+        email: masterPegawai.email.toLowerCase(),
+        passwordHash,
+        namaLengkap: masterPegawai.namaLengkap,
+        gelar: masterPegawai.gelar,
+        jabatan: masterPegawai.jabatan,
+        prodi: masterPegawai.prodi,
+        kelompokKeilmuan: masterPegawai.kelompokKeilmuan,
+        noHp: noHp || null,
+        isActive: true,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        verificationStatus: VerificationStatus.VERIFIED,
+        availabilityStatus: AvailabilityStatus.AKTIF,
+        roles: {
+          create: [
+            {
+              role: Role.PEMOHON,
+              isActive: true,
+            },
+          ],
+        },
+      },
+      select: {
+        id: true,
+        nip: true,
+        email: true,
+        namaLengkap: true,
+        gelar: true,
+        jabatan: true,
+        prodi: true,
+      },
+    });
+
     await logAuditEvent({
-      actor_id: newUser.id,
-      active_role: primaryRole,
-      ip_address: clientIp,
-      action_type: 'USER_REGISTRATION',
-      target_id: newUser.id,
-      status_code: 201,
-      details: `Pendaftaran akun mandiri baru berhasil untuk '${finalNama}' (${nip_npm}) dengan peran [${provisionedRoles.join(', ')}] dari prodi ${finalProdi}. Status verifikasi: PENDING_VERIFICATION.`,
+      actorId: newUser.id,
+      activeRole: Role.PEMOHON,
+      action: 'USER_REGISTERED',
+      targetType: 'AUTH',
+      targetId: newUser.id,
+      fromStatus: null,
+      toStatus: Role.PEMOHON,
+      metadata: {
+        nip: newUser.nip,
+        prodi: newUser.prodi,
+        assignedRole: Role.PEMOHON,
+      },
+      ipAddress: clientIp,
     });
 
     return NextResponse.json(
       {
         success: true,
-        message:
-          'Registrasi akun berhasil. Akun Anda berstatus MENUNGGU VERIFIKASI Sekretaris PPM sebelum dapat digunakan untuk masuk.',
+        message: 'Registrasi akun dosen berhasil diverifikasi. Silakan masuk menggunakan NIP dan kata sandi Anda.',
         data: {
           id: newUser.id,
-          nip_npm: newUser.nip_npm,
-          nama_lengkap: newUser.nama_lengkap,
-          jabatan: finalJabatan,
-          verification_status: 'PENDING_VERIFICATION',
-          availability_status: 'AKTIF',
-          roles: provisionedRoles,
+          nip: newUser.nip,
+          namaLengkap: newUser.namaLengkap,
+          prodi: newUser.prodi,
+          roles: [Role.PEMOHON],
         },
       },
-      { status: 201 }
+      { status: 201, headers: NO_CACHE_HEADERS }
     );
   } catch (error: unknown) {
-    console.error('Error saat registrasi user:', error);
-    const message = error instanceof Error ? error.message : 'Gagal memproses registrasi';
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return NextResponse.json(
+        { error: GENERIC_REGISTER_ERROR },
+        { status: 403, headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    console.error(
+      '[AUTH_REGISTER_ERROR]',
+      sanitizeLogInput(error instanceof Error ? error.message : 'Unknown registration error')
+    );
+
     return NextResponse.json(
-      { error: message },
-      { status: 500 }
+      { error: 'Terjadi kesalahan saat memproses registrasi' },
+      { status: 500, headers: NO_CACHE_HEADERS }
     );
   }
 }

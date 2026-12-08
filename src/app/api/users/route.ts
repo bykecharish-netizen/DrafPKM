@@ -1,122 +1,88 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { Prisma, Role } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { mockStore } from '@/lib/db/mockStore';
-import { extractSessionTokenFromRequest, getCurrentSession } from '@/lib/auth/session';
-import { Role } from '@prisma/client';
+import { requireRole } from '@/lib/rbac/requireRole';
+import { NO_CACHE_HEADERS } from '@/lib/rbac/proposalHelpers';
+import { sanitizePlainText } from '@/lib/security/sanitization';
 
+/**
+ * GET /api/users
+ * Direktori minimal pegawai/dosen terverifikasi untuk pemilihan anggota tim atau pereviu.
+ * Dibatasi ketat pada PEMOHON, KAPUS_PPM, dan DIREKTUR (Prinsip Least Privilege).
+ */
 export async function GET(request: NextRequest) {
-  const tokenFromReq = extractSessionTokenFromRequest(request);
-
-  const session = await getCurrentSession(tokenFromReq);
-  if (!session) {
-    return NextResponse.json({ error: 'Tidak terautentikasi' }, { status: 401 });
+  const authResult = await requireRole(
+    request,
+    [Role.PEMOHON, Role.KAPUS_PPM, Role.DIREKTUR],
+    'LIST_USERS_DIRECTORY'
+  );
+  if (!authResult.authorized) {
+    return authResult.response;
   }
 
   const { searchParams } = new URL(request.url);
   const roleQuery = searchParams.get('role');
   const searchQuery = searchParams.get('q');
 
-  try {
-    const whereClause: any = {
-      is_active: true,
+  const whereClause: Prisma.UserWhereInput = {
+    isActive: true,
+    verificationStatus: 'VERIFIED',
+  };
+
+  if (roleQuery && Object.values(Role).includes(roleQuery as Role)) {
+    whereClause.roles = {
+      some: {
+        role: roleQuery as Role,
+        isActive: true,
+      },
     };
+  }
 
-    if (roleQuery && Object.values(Role).includes(roleQuery as Role)) {
-      whereClause.roles = {
-        some: {
-          role: roleQuery as Role,
-        },
-      };
-    }
-
-    if (searchQuery && searchQuery.trim() !== '') {
-      const q = searchQuery.trim();
+  if (searchQuery && searchQuery.trim() !== '') {
+    const q = sanitizePlainText(searchQuery).slice(0, 80);
+    if (q) {
       whereClause.OR = [
-        { nip_npm: { contains: q, mode: 'insensitive' } },
-        { nama_lengkap: { contains: q, mode: 'insensitive' } },
-        { email: { contains: q, mode: 'insensitive' } },
+        { nip: { contains: q, mode: 'insensitive' } },
+        { namaLengkap: { contains: q, mode: 'insensitive' } },
       ];
     }
-
-    const users = await prisma.user.findMany({
-      where: whereClause,
-      select: {
-        id: true,
-        nip_npm: true,
-        nama_lengkap: true,
-        gelar: true,
-        jabatan: true,
-        prodi: true,
-        kelompok_keilmuan: true,
-        kelas: true,
-        verification_status: true,
-        availability_status: true,
-        roles: {
-          select: {
-            role: true,
-          },
-        },
-      },
-      orderBy: {
-        nama_lengkap: 'asc',
-      },
-      take: 50,
-    });
-
-    const formattedUsers = users.map((u) => ({
-      id: u.id,
-      nip_npm: u.nip_npm,
-      nama_lengkap: u.nama_lengkap,
-      gelar: u.gelar,
-      jabatan: u.jabatan ?? null,
-      prodi: u.prodi,
-      kelompok_keilmuan: u.kelompok_keilmuan,
-      kelas: u.kelas,
-      verification_status: u.verification_status ?? 'VERIFIED',
-      availability_status: u.availability_status ?? 'AKTIF',
-      roles: u.roles.map((r) => r.role),
-    }));
-
-    return NextResponse.json({
-      success: true,
-      data: formattedUsers,
-    });
-  } catch {
-    // Fallback in-memory mock store
-    let users = mockStore.users.filter((u) => u.is_active);
-
-    if (roleQuery && Object.values(Role).includes(roleQuery as Role)) {
-      users = users.filter((u) => u.roles.some((r) => r.role === roleQuery));
-    }
-
-    if (searchQuery && searchQuery.trim() !== '') {
-      const q = searchQuery.trim().toLowerCase();
-      users = users.filter(
-        (u) =>
-          u.nip_npm.toLowerCase().includes(q) ||
-          u.nama_lengkap.toLowerCase().includes(q) ||
-          u.email.toLowerCase().includes(q)
-      );
-    }
-
-    const formattedUsers = users.map((u) => ({
-      id: u.id,
-      nip_npm: u.nip_npm,
-      nama_lengkap: u.nama_lengkap,
-      gelar: u.gelar,
-      jabatan: u.jabatan ?? null,
-      prodi: u.prodi,
-      kelompok_keilmuan: u.kelompok_keilmuan,
-      kelas: u.kelas,
-      verification_status: u.verification_status ?? 'VERIFIED',
-      availability_status: u.availability_status ?? 'AKTIF',
-      roles: u.roles.map((r) => r.role),
-    }));
-
-    return NextResponse.json({
-      success: true,
-      data: formattedUsers,
-    });
   }
-}
 
+  const users = await prisma.user.findMany({
+    where: whereClause,
+    select: {
+      id: true,
+      nip: true,
+      namaLengkap: true,
+      gelar: true,
+      jabatan: true,
+      prodi: true,
+      kelompokKeilmuan: true,
+      availabilityStatus: true,
+      roles: {
+        where: { isActive: true },
+        select: { role: true },
+      },
+    },
+    orderBy: { namaLengkap: 'asc' },
+    take: 50,
+  });
+
+  return NextResponse.json(
+    {
+      success: true,
+      data: users.map((u) => ({
+        id: u.id,
+        nip: u.nip,
+        namaLengkap: u.namaLengkap,
+        gelar: u.gelar,
+        jabatan: u.jabatan,
+        prodi: u.prodi,
+        kelompokKeilmuan: u.kelompokKeilmuan,
+        availabilityStatus: u.availabilityStatus,
+        roles: u.roles.map((r) => r.role),
+      })),
+    },
+    { status: 200, headers: NO_CACHE_HEADERS }
+  );
+}

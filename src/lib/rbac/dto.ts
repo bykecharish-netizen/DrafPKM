@@ -1,15 +1,26 @@
 import { z } from 'zod';
-import { Role } from '@prisma/client';
+import {
+  AvailabilityStatus,
+  JenisKegiatan,
+  ProposalPhase,
+  ProposalStatus,
+  Role,
+  VerificationStatus,
+} from '@prisma/client';
 
 // ============================================================================
-// 1. Zod Allowlist Schemas (Perlindungan Anti-Mass Assignment)
+// 1. Zod Allowlist Schemas (.strict() — Anti-Mass Assignment / ASVS V5)
 // ============================================================================
 
-/**
- * Skema input pengajuan proposal baru oleh Pengusul.
- * Menggunakan .strict() untuk mencegah penyuntikan kolom sistem:
- * role, status, no_registrasi, no_agenda, is_bypass, skor_rata_rata.
- */
+export const uuidParamSchema = z.string().uuid('Format ID tidak valid');
+
+export const proposalMemberInputSchema = z
+  .object({
+    userId: z.string().uuid('ID anggota tim harus berformat UUID'),
+    peranTim: z.string().trim().min(2, 'Peran tim minimal 2 karakter').max(100),
+  })
+  .strict();
+
 export const createProposalSchema = z
   .object({
     judul: z
@@ -17,371 +28,561 @@ export const createProposalSchema = z
       .trim()
       .min(5, 'Judul proposal minimal 5 karakter')
       .max(500, 'Judul proposal maksimal 500 karakter'),
-    skema: z
-      .string()
-      .trim()
-      .min(2, 'Skema tidak valid'),
-    prodi: z
-      .string()
-      .trim()
-      .min(2, 'Program studi tidak valid'),
-    kelompok_keilmuan: z
-      .string()
-      .trim()
-      .min(2, 'Kelompok keilmuan minimal 2 karakter')
-      .max(150, 'Kelompok keilmuan maksimal 150 karakter')
-      .optional(),
-    file_url: z
-      .string()
-      .trim()
-      .min(1, 'Tautan berkas dokumen wajib disertakan'),
-    anggota_ids: z
-      .array(
-        z.object({
-          user_id: z.string().uuid('ID anggota tim harus berformat UUID'),
-          peran_tim: z.string().trim().min(2, 'Peran tim wajib diisi'),
-        })
-      )
-      .optional()
-      .default([]),
+    jenisKegiatan: z.nativeEnum(JenisKegiatan, {
+      message: 'Jenis kegiatan wajib PENELITIAN atau PENGABDIAN_MASYARAKAT',
+    }),
+    skema: z.string().trim().min(2).max(150).optional(),
+    kelompokKeilmuan: z.string().trim().min(2).max(150).optional(),
+    izinPrinsipAtasan: z.literal(true, {
+      message: 'Konfirmasi izin prinsip atasan langsung wajib disetujui',
+    }),
+    izinPrinsipNomor: z.string().trim().min(2).max(100).optional(),
+    isDraft: z.boolean().optional().default(false),
+    anggota: z.array(proposalMemberInputSchema).max(10).optional().default([]),
   })
   .strict();
 
-export type CreateProposalInput = z.infer<typeof createProposalSchema>;
-
-/**
- * Skema input pembaruan berkas revisi oleh Pengusul (ketika skor_rata_rata < 60)
- */
-export const uploadRevisionSchema = z
+export const updateProposalSchema = z
   .object({
-    file_url: z
-      .string()
-      .trim()
-      .min(1, 'Tautan berkas revisi wajib disertakan'),
-    catatan_revisi: z.string().trim().max(1000).optional(),
+    judul: z.string().trim().min(5).max(500).optional(),
+    jenisKegiatan: z.nativeEnum(JenisKegiatan).optional(),
+    skema: z.string().trim().min(2).max(150).optional(),
+    kelompokKeilmuan: z.string().trim().min(2).max(150).optional(),
+    izinPrinsipAtasan: z.boolean().optional(),
+    izinPrinsipNomor: z.string().trim().min(2).max(100).optional(),
+    catatanRevisi: z.string().trim().max(1500).optional(),
+    submit: z.boolean().optional().default(false),
+    anggota: z.array(proposalMemberInputSchema).max(10).optional(),
   })
   .strict();
 
-export type UploadRevisionInput = z.infer<typeof uploadRevisionSchema>;
-
-/**
- * Skema validasi kesesuaian CPL oleh Kaprodi
- */
-export const cplValidationSchema = z
+export const kaprodiValidateRipSchema = z
   .object({
-    is_approved: z.boolean(),
-    catatan: z.string().trim().max(1000).optional(),
-  })
-  .strict();
-
-export type CplValidationInput = z.infer<typeof cplValidationSchema>;
-
-/**
- * Skema penunjukan penelaah oleh Ka. Pusat PPM (Slot 1, 2, 3)
- */
-export const assignReviewersSchema = z
-  .object({
-    assignments: z
-      .array(
-        z.object({
-          reviewer_id: z.string().trim().min(2, 'ID Reviewer tidak valid').max(100),
-          reviewer_slot: z.number().int().min(1).max(3),
-        })
-      )
-      .min(1, 'Minimal 1 penelaah harus ditugaskan')
-      .max(3, 'Maksimal 3 penelaah per berkas'),
-  })
-  .strict();
-
-export type AssignReviewersInput = z.infer<typeof assignReviewersSchema>;
-
-/**
- * Skema input evaluasi skor & catatan oleh Reviewer
- */
-export const submitReviewSchema = z
-  .object({
-    skor: z
-      .number()
-      .min(0, 'Skor minimal 0')
-      .max(100, 'Skor maksimal 100'),
+    approved: z.boolean(),
+    kesesuaianRipRipkm: z.boolean(),
     catatan: z
       .string()
       .trim()
-      .min(5, 'Catatan telaah minimal 5 karakter')
-      .max(5000, 'Catatan telaah maksimal 5000 karakter'),
-    is_locked: z.boolean().default(false),
+      .min(3, 'Catatan validasi RIP/RIPKM minimal 3 karakter')
+      .max(1500),
+    password: z.string().min(1).max(128).optional(),
   })
   .strict();
 
-export type SubmitReviewInput = z.infer<typeof submitReviewSchema>;
-
-/**
- * Skema eksekusi penugasan langsung (Bypass) oleh Direktur
- * Wajib disertai alasan kebijakan tertulis (PRD & OWASP ASVS)
- */
-export const directorBypassSchema = z
+export const stafVerifyCompletenessSchema = z
   .object({
-    alasan_bypass: z
-      .string()
-      .trim()
-      .min(10, 'Alasan kebijakan bypass minimal 10 karakter untuk rekam audit')
-      .max(2000, 'Alasan kebijakan bypass maksimal 2000 karakter'),
-  })
-  .strict();
-
-export type DirectorBypassInput = z.infer<typeof directorBypassSchema>;
-
-/**
- * Skema pembaruan nomor registrasi oleh Ka. Pusat PPM
- */
-export const assignRegistrationNumberSchema = z
-  .object({
-    no_agenda: z.string().trim().min(3).max(50).optional(),
-    no_registrasi: z.string().trim().min(3).max(50),
-  })
-  .strict();
-
-export type AssignRegistrationNumberInput = z.infer<typeof assignRegistrationNumberSchema>;
-
-/**
- * Skema pembaruan mandiri data pengguna (hanya nomor HP yang diizinkan diubah mandiri)
- * NIP/NPM, nama, gelar, prodi, kelas, kelompok_keilmuan bersifat BACA-SAJA.
- */
-export const userSelfUpdateSchema = z
-  .object({
-    no_hp: z
-      .string()
-      .trim()
-      .regex(/^(08|\+628)[0-9]{8,12}$/, 'Format nomor HP tidak valid (contoh: 081234567890)'),
-  })
-  .strict();
-
-export type UserSelfUpdateInput = z.infer<typeof userSelfUpdateSchema>;
-
-/**
- * Skema persetujuan / rekomendasi lintas peran oleh Kepala Pusat PPM (P05)
- */
-export const kapusApprovalSchema = z
-  .object({
-    password: z.string().min(1, 'Konfirmasi kata sandi wajib diisi'),
-    decision: z.enum(['APPROVE_MONEV', 'FORWARD_DIREKTUR', 'RETURN_REVISION']),
+    complete: z.boolean(),
+    nomorProposal: z.string().trim().min(5).max(60).optional(),
     catatan: z.string().trim().max(1500).optional(),
   })
   .strict();
 
-export type KapusApprovalInput = z.infer<typeof kapusApprovalSchema>;
+export const sekretarisPokSchema = z
+  .object({
+    available: z.boolean(),
+    paguAnggaran: z.number().nonnegative().max(10_000_000_000).optional(),
+    catatan: z.string().trim().max(1500).optional(),
+  })
+  .strict();
 
-/**
- * Skema manajemen akun & peran oleh Sekretaris PPM / Admin (P08)
- * Menggunakan .strict() untuk mencegah mass assignment kolom sensitif seperti password_hash.
- */
+export const kapusDecisionSchema = z
+  .object({
+    approved: z.boolean(),
+    catatan: z.string().trim().max(1500).optional(),
+    password: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+export const assignReviewersSchema = z
+  .object({
+    assignments: z
+      .array(
+        z
+          .object({
+            reviewerId: z.string().uuid('ID pereviu harus berupa UUID valid'),
+            reviewerSlot: z.number().int().min(1).max(3),
+          })
+          .strict()
+      )
+      .length(3, 'Kapus PPM wajib menunjuk tepat 3 orang Pereviu Internal aktif'),
+    skPenunjukan: z.string().trim().min(3).max(100).optional(),
+  })
+  .strict();
+
+export const submitReviewSchema = z
+  .object({
+    skorSubstansi: z.number().min(0).max(100),
+    skorMetodologi: z.number().min(0).max(100),
+    skorLuaran: z.number().min(0).max(100),
+    rekomendasiHasil: z.enum(['DITERIMA', 'REVISI', 'DITOLAK']),
+    catatanPenilaian: z
+      .string()
+      .trim()
+      .min(5, 'Catatan penilaian minimal 5 karakter')
+      .max(5000),
+    isLocked: z.boolean().default(false),
+    password: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+export const verifyRevisionSchema = z
+  .object({
+    statusVerifikasi: z.enum(['DISETUJUI', 'PERLU_PERBAIKAN_ULANG']),
+    catatanVerifikasi: z.string().trim().min(3).max(2000),
+  })
+  .strict();
+
+export const sekretarisCoordinateReviewSchema = z
+  .object({
+    decision: z.enum(['MINTA_REVISI_PEMOHON', 'TERUSKAN_NOTA_DINAS', 'TOLAK']),
+    catatan: z.string().trim().max(2000).optional(),
+  })
+  .strict();
+
+export const notaDinasActionSchema = z
+  .object({
+    action: z.enum(['SUBMIT_DRAFT', 'SIGN_TTE', 'RETURN_DRAFT', 'FORWARD_DIREKTUR']),
+    nomorNotaDinas: z.string().trim().min(3).max(80).optional(),
+    catatan: z.string().trim().max(1500).optional(),
+    password: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+export const direkturDisposisiSchema = z
+  .object({
+    decision: z.enum(['SETUJUI_DISPOSISI', 'KEMBALIKAN_PERBAIKAN', 'TOLAK']),
+    catatan: z.string().trim().min(3, 'Catatan disposisi wajib diisi').max(2000),
+    password: z.string().min(1, 'Konfirmasi kata sandi wajib diisi').max(128),
+  })
+  .strict();
+
+export const dokumenAdminActionSchema = z
+  .object({
+    action: z.enum(['SUBMIT_DRAFT', 'APPROVE_DRAFT', 'RETURN_DRAFT', 'SIGN_ADMIN_DOC']),
+    nomorDokumenAdministrasi: z.string().trim().min(3).max(80).optional(),
+    catatan: z.string().trim().max(1500).optional(),
+    password: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+export const archiveReportSchema = z
+  .object({
+    approved: z.boolean(),
+    catatan: z.string().trim().max(1500).optional(),
+  })
+  .strict();
+
+export const userSelfUpdateSchema = z
+  .object({
+    noHp: z
+      .string()
+      .trim()
+      .regex(/^(08|\+628|628)[0-9]{8,12}$/, 'Format nomor HP tidak valid'),
+  })
+  .strict();
+
+export const adminRoleAssignmentSchema = z
+  .object({
+    role: z.nativeEnum(Role),
+    skPenunjukan: z.string().trim().min(3).max(100).nullable().optional(),
+  })
+  .strict();
+
 export const adminManageUserSchema = z
   .object({
-    verification_status: z.enum(['PENDING_VERIFICATION', 'VERIFIED', 'REJECTED']).optional(),
-    availability_status: z.enum(['AKTIF', 'TUGAS_BELAJAR', 'NONAKTIF']).optional(),
-    kelompok_keilmuan: z.string().trim().min(2).max(150).nullable().optional(),
+    verificationStatus: z.nativeEnum(VerificationStatus).optional(),
+    availabilityStatus: z.nativeEnum(AvailabilityStatus).optional(),
+    kelompokKeilmuan: z.string().trim().min(2).max(150).nullable().optional(),
     jabatan: z.string().trim().min(2).max(150).nullable().optional(),
     prodi: z.string().trim().min(2).max(120).nullable().optional(),
-    is_active: z.boolean().optional(),
+    isActive: z.boolean().optional(),
     roles: z
-      .array(z.nativeEnum(Role))
+      .array(z.union([z.nativeEnum(Role), adminRoleAssignmentSchema]))
       .min(1, 'Pengguna wajib memiliki minimal satu peran')
       .optional(),
   })
   .strict();
 
-export type AdminManageUserInput = z.infer<typeof adminManageUserSchema>;
-
 // ============================================================================
-// 2. DTO Sanitasi Output JSON (Anti-BOPLA & Blind Review Enforcement)
+// 2. DTO Sanitasi Output JSON Minimal (Anti-BOPLA & Blind Review)
 // ============================================================================
 
 export interface SanitizedProposalOutput {
   id: string;
-  no_agenda: string | null;
-  no_registrasi: string | null;
+  nomorProposal: string | null;
   judul: string;
-  skema: string;
-  tahap: string;
-  status: string;
+  jenisKegiatan: JenisKegiatan;
+  skema: string | null;
+  tahunAnggaran: number;
+  fase: ProposalPhase;
+  status: ProposalStatus;
   prodi: string;
-  kelompok_keilmuan?: string | null;
-  file_url: string;
-  skor_rata_rata: number | null;
-  is_bypass: boolean;
-  alasan_bypass: string | null;
-  created_at: Date | string;
-  ketua?: {
+  kelompokKeilmuan: string | null;
+  fileUrl: string;
+  laporanAkhirUrl: string | null;
+  izinPrinsipAtasan: boolean;
+  izinPrinsipNomor: string | null;
+  kesesuaianRipRipkm: boolean | null;
+  catatanKaprodi: string | null;
+  kelengkapanBerkasValid: boolean | null;
+  catatanKelengkapan: string | null;
+  statusAnggaranPok: string;
+  paguAnggaran: number | string | null;
+  catatanAnggaranPok: string | null;
+  skorRataRata: number | null;
+  nomorNotaDinas: string | null;
+  notaDinasUrl: string | null;
+  tteNotaDinasAt: Date | string | null;
+  disposisiDirekturCatatan: string | null;
+  disposisiDirekturAt: Date | string | null;
+  jenisDokumenAdministrasi: string | null;
+  nomorDokumenAdministrasi: string | null;
+  dokumenAdministrasiUrl: string | null;
+  pengesahanDirekturAt: Date | string | null;
+  slaReviuMulaiAt: Date | string | null;
+  slaReviuBatasAt: Date | string | null;
+  slaRevisiMulaiAt: Date | string | null;
+  slaRevisiBatasAt: Date | string | null;
+  slaCekRevisiMulaiAt: Date | string | null;
+  slaCekRevisiBatasAt: Date | string | null;
+  slaPelaksanaanMulaiAt: Date | string | null;
+  slaPelaksanaanBatasAt: Date | string | null;
+  slaLaporanMulaiAt: Date | string | null;
+  slaLaporanBatasAt: Date | string | null;
+  diarsipkanAt: Date | string | null;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+  pemohon?: {
     id?: string;
-    nama_lengkap: string;
-    nip_npm?: string;
+    namaLengkap: string;
+    nip?: string;
     email?: string;
     gelar?: string | null;
     jabatan?: string | null;
   } | null;
   members?: Array<{
     id: string;
-    user_id?: string;
-    peran_tim: string;
+    userId?: string;
+    peranTim: string;
     user?: {
-      nama_lengkap: string;
+      namaLengkap: string;
       gelar?: string | null;
-      nip_npm?: string;
+      nip?: string;
     };
   }>;
   reviews?: Array<{
     id?: string;
-    reviewer_slot: number;
-    skor: number | null;
-    catatan: string | null;
-    is_locked: boolean;
-    submitted_at: Date | string | null;
+    reviewerSlot: number;
+    skorSubstansi: number | null;
+    skorMetodologi: number | null;
+    skorLuaran: number | null;
+    skorTotal: number | null;
+    rekomendasiHasil: string | null;
+    catatanPenilaian: string | null;
+    isLocked: boolean;
+    submittedAt: Date | string | null;
+    statusVerifikasiRevisi: string;
+    catatanVerifikasiRevisi: string | null;
+    verifiedRevisiAt: Date | string | null;
     reviewer?: {
-      nama_lengkap: string;
+      id?: string;
+      namaLengkap: string;
       gelar?: string | null;
     } | null;
   }>;
 }
 
-/**
- * Menyaring objek Proposal sebelum dikirimkan sebagai respons JSON ke klien:
- * 1. Menegakkan Blind Review pada tahap PROPOSAL untuk peran REVIEWER:
- *    - Menyembunyikan nama, NIP/NPM, email ketua dan seluruh anggota tim.
- *    - Menggantikan file_url asli dengan sanitized_file_url (bebas metadata identitas).
- * 2. Mengisolasi skor antar-Reviewer:
- *    - Reviewer hanya dapat melihat skor dan catatannya sendiri.
- *    - Skor penelaah lain disembunyikan sampai direkap oleh Ka. PPM / Direktur.
- */
+const POST_REVIEW_PHASES = new Set<ProposalPhase>([
+  ProposalPhase.FASE_5_ADMINISTRASI_DAN_PELAKSANAAN,
+  ProposalPhase.FASE_6_PELAPORAN_DAN_PENGARSIPAN,
+]);
+
+const PEMOHON_VISIBLE_REVIEW_STATUSES = new Set<ProposalStatus>([
+  ProposalStatus.REVISI_HASIL_REVIU,
+  ProposalStatus.MENUNGGU_VERIFIKASI_REVISI,
+  ProposalStatus.MENUNGGU_DRAF_NOTA_DINAS,
+  ProposalStatus.MENUNGGU_TTE_NOTA_DINAS,
+  ProposalStatus.MENUNGGU_DISPOSISI_DIREKTUR,
+  ProposalStatus.DIKEMBALIKAN_DISPOSISI_DIREKTUR,
+  ProposalStatus.MENUNGGU_DRAF_DOKUMEN_ADMIN,
+  ProposalStatus.MENUNGGU_PEMERIKSAAN_DOKUMEN_ADMIN,
+  ProposalStatus.MENUNGGU_PENGESAHAN_DIREKTUR,
+  ProposalStatus.DALAM_PELAKSANAAN,
+  ProposalStatus.MENUNGGU_VERIFIKASI_LAPORAN,
+  ProposalStatus.DIARSIPKAN,
+  ProposalStatus.DITOLAK,
+]);
+
+export interface ProposalDtoMemberInput {
+  id: string;
+  userId?: string;
+  peranTim: string;
+  user?: {
+    namaLengkap: string;
+    gelar?: string | null;
+    nip?: string;
+  } | null;
+}
+
+export interface ProposalDtoReviewInput {
+  id?: string;
+  reviewerId?: string;
+  reviewerSlot: number;
+  skorSubstansi?: number | null;
+  skorMetodologi?: number | null;
+  skorLuaran?: number | null;
+  skorTotal?: number | null;
+  rekomendasiHasil?: string | null;
+  catatanPenilaian?: string | null;
+  isLocked?: boolean | null;
+  submittedAt?: Date | string | null;
+  statusVerifikasiRevisi: string;
+  catatanVerifikasiRevisi?: string | null;
+  verifiedRevisiAt?: Date | string | null;
+  reviewer?: {
+    id?: string;
+    namaLengkap: string;
+    gelar?: string | null;
+  } | null;
+}
+
+export interface ProposalDtoInput {
+  id: string;
+  nomorProposal?: string | null;
+  judul: string;
+  jenisKegiatan: JenisKegiatan | string;
+  skema?: string | null;
+  tahunAnggaran?: number;
+  fase: ProposalPhase | string;
+  status: ProposalStatus | string;
+  prodi: string;
+  kelompokKeilmuan?: string | null;
+  fileUrl: string;
+  sanitizedFileUrl?: string | null;
+  laporanAkhirUrl?: string | null;
+  izinPrinsipAtasan?: boolean;
+  izinPrinsipNomor?: string | null;
+  kesesuaianRipRipkm?: boolean | null;
+  catatanKaprodi?: string | null;
+  kelengkapanBerkasValid?: boolean | null;
+  catatanKelengkapan?: string | null;
+  statusAnggaranPok?: string;
+  paguAnggaran?: number | string | { toString(): string } | null;
+  catatanAnggaranPok?: string | null;
+  skorRataRata?: number | null;
+  nomorNotaDinas?: string | null;
+  notaDinasUrl?: string | null;
+  tteNotaDinasAt?: Date | string | null;
+  disposisiDirekturCatatan?: string | null;
+  disposisiDirekturAt?: Date | string | null;
+  jenisDokumenAdministrasi?: string | null;
+  nomorDokumenAdministrasi?: string | null;
+  dokumenAdministrasiUrl?: string | null;
+  pengesahanDirekturAt?: Date | string | null;
+  slaReviuMulaiAt?: Date | string | null;
+  slaReviuBatasAt?: Date | string | null;
+  slaRevisiMulaiAt?: Date | string | null;
+  slaRevisiBatasAt?: Date | string | null;
+  slaCekRevisiMulaiAt?: Date | string | null;
+  slaCekRevisiBatasAt?: Date | string | null;
+  slaPelaksanaanMulaiAt?: Date | string | null;
+  slaPelaksanaanBatasAt?: Date | string | null;
+  slaLaporanMulaiAt?: Date | string | null;
+  slaLaporanBatasAt?: Date | string | null;
+  diarsipkanAt?: Date | string | null;
+  createdAt: Date | string;
+  updatedAt?: Date | string;
+  pemohon?: {
+    id?: string;
+    namaLengkap: string;
+    nip?: string;
+    email?: string;
+    gelar?: string | null;
+    jabatan?: string | null;
+  } | null;
+  members?: ProposalDtoMemberInput[];
+  reviews?: ProposalDtoReviewInput[];
+}
+
 export function sanitizeProposalDto(
-  proposal: any,
+  proposal: ProposalDtoInput,
   activeRole: Role,
   currentUserId: string
 ): SanitizedProposalOutput {
-  if (!proposal) return proposal;
+  if (!proposal) return proposal as unknown as SanitizedProposalOutput;
 
   const isReviewer = activeRole === Role.REVIEWER;
-  const isBlindReviewRequired = isReviewer && proposal.tahap === 'PROPOSAL';
+  const isBlindReview =
+    isReviewer && !POST_REVIEW_PHASES.has(proposal.fase as ProposalPhase);
 
-  // 1. Sanitasi URL Dokumen (Gunakan file bersih metadata jika tahap PROPOSAL bagi Reviewer)
   const effectiveFileUrl =
-    isBlindReviewRequired && proposal.sanitized_file_url
-      ? proposal.sanitized_file_url
-      : proposal.file_url;
+    isBlindReview && proposal.sanitizedFileUrl
+      ? proposal.sanitizedFileUrl
+      : proposal.fileUrl;
 
-  // 2. Sanitasi Identitas Tim Pengusul (Blind Review)
-  let sanitizedKetua = proposal.ketua
+  const sanitizedPemohon = proposal.pemohon
     ? {
-        id: isBlindReviewRequired ? undefined : proposal.ketua.id,
-        nama_lengkap: isBlindReviewRequired ? '[PENELAAHAN ANONIM]' : proposal.ketua.nama_lengkap,
-        nip_npm: isBlindReviewRequired ? undefined : proposal.ketua.nip_npm,
-        email: isBlindReviewRequired ? undefined : proposal.ketua.email,
-        gelar: isBlindReviewRequired ? null : proposal.ketua.gelar,
-        jabatan: isBlindReviewRequired ? null : proposal.ketua.jabatan ?? null,
+        id: isBlindReview ? undefined : proposal.pemohon.id,
+        namaLengkap: isBlindReview
+          ? '[PENELAAHAN ANONIM]'
+          : proposal.pemohon.namaLengkap,
+        nip: isBlindReview ? undefined : proposal.pemohon.nip,
+        email: isBlindReview ? undefined : proposal.pemohon.email,
+        gelar: isBlindReview ? null : proposal.pemohon.gelar ?? null,
+        jabatan: isBlindReview ? null : proposal.pemohon.jabatan ?? null,
       }
     : null;
 
-  let sanitizedMembers = proposal.members
-    ? isBlindReviewRequired
-      ? [] // Seluruh anggota disembunyikan pada tahap proposal untuk blind review
-      : proposal.members.map((m: any) => ({
+  const sanitizedMembers = Array.isArray(proposal.members)
+    ? isBlindReview
+      ? []
+      : proposal.members.map((m) => ({
           id: m.id,
-          user_id: m.user_id,
-          peran_tim: m.peran_tim,
+          userId: m.userId,
+          peranTim: m.peranTim,
           user: m.user
             ? {
-                nama_lengkap: m.user.nama_lengkap,
-                gelar: m.user.gelar,
-                nip_npm: m.user.nip_npm,
+                namaLengkap: m.user.namaLengkap,
+                gelar: m.user.gelar ?? null,
+                nip: m.user.nip,
               }
             : undefined,
         }))
     : undefined;
 
-  // 3. Sanitasi Isolasi Skor Antar-Reviewer
-  let sanitizedReviews: SanitizedProposalOutput['reviews'] = undefined;
-  if (proposal.reviews && Array.isArray(proposal.reviews)) {
+  let sanitizedReviews: SanitizedProposalOutput['reviews'];
+  if (Array.isArray(proposal.reviews)) {
     if (isReviewer) {
-      // Reviewer HANYA boleh melihat penilaian miliknya sendiri
+      // Blind review: sembunyikan skor, catatan, & identitas 2 pereviu lainnya
       sanitizedReviews = proposal.reviews
-        .filter((r: any) => r.reviewer_id === currentUserId)
-        .map((r: any) => ({
+        .filter((r) => r.reviewerId === currentUserId)
+        .map((r) => ({
           id: r.id,
-          reviewer_slot: r.reviewer_slot,
-          skor: r.skor,
-          catatan: r.catatan,
-          is_locked: r.is_locked,
-          submitted_at: r.submitted_at,
+          reviewerSlot: r.reviewerSlot,
+          skorSubstansi: r.skorSubstansi ?? null,
+          skorMetodologi: r.skorMetodologi ?? null,
+          skorLuaran: r.skorLuaran ?? null,
+          skorTotal: r.skorTotal ?? null,
+          rekomendasiHasil: r.rekomendasiHasil ?? null,
+          catatanPenilaian: r.catatanPenilaian ?? null,
+          isLocked: Boolean(r.isLocked),
+          submittedAt: r.submittedAt ?? null,
+          statusVerifikasiRevisi: r.statusVerifikasiRevisi,
+          catatanVerifikasiRevisi: r.catatanVerifikasiRevisi ?? null,
+          verifiedRevisiAt: r.verifiedRevisiAt ?? null,
           reviewer: r.reviewer
             ? {
-                nama_lengkap: r.reviewer.nama_lengkap,
-                gelar: r.reviewer.gelar,
+                id: r.reviewer.id,
+                namaLengkap: r.reviewer.namaLengkap,
+                gelar: r.reviewer.gelar ?? null,
               }
             : null,
         }));
-    } else if (activeRole === Role.PENGUSUL) {
-      // Pengusul hanya boleh melihat skor rekapitulasi setelah disetujui / masuk tahap revisi
-      const isEvaluationFinished =
-        proposal.status === 'DISETUJUI' ||
-        proposal.status === 'REVISI' ||
-        proposal.status === 'SELESAI';
-
-      if (isEvaluationFinished) {
-        sanitizedReviews = proposal.reviews.map((r: any) => ({
-          reviewer_slot: r.reviewer_slot,
-          skor: r.skor,
-          catatan: r.catatan,
-          is_locked: r.is_locked,
-          submitted_at: r.submitted_at,
-          reviewer: null, // Identitas penelaah tetap anonim bagi pengusul
+    } else if (activeRole === Role.PEMOHON) {
+      if (PEMOHON_VISIBLE_REVIEW_STATUSES.has(proposal.status as ProposalStatus)) {
+        sanitizedReviews = proposal.reviews.map((r) => ({
+          reviewerSlot: r.reviewerSlot,
+          skorSubstansi: r.skorSubstansi ?? null,
+          skorMetodologi: r.skorMetodologi ?? null,
+          skorLuaran: r.skorLuaran ?? null,
+          skorTotal: r.skorTotal ?? null,
+          rekomendasiHasil: r.rekomendasiHasil ?? null,
+          catatanPenilaian: r.catatanPenilaian ?? null,
+          isLocked: Boolean(r.isLocked),
+          submittedAt: r.submittedAt ?? null,
+          statusVerifikasiRevisi: r.statusVerifikasiRevisi,
+          catatanVerifikasiRevisi: r.catatanVerifikasiRevisi ?? null,
+          verifiedRevisiAt: r.verifiedRevisiAt ?? null,
+          reviewer: null, // Identitas 3 pereviu dirahasiakan terhadap pemohon
         }));
       } else {
-        sanitizedReviews = []; // Sembunyikan skor parsial saat penilaian masih berlangsung
+        sanitizedReviews = [];
       }
     } else {
-      // Peran Manajerial (KA_PPM, DIREKTUR, ADMIN, KAPRODI) berhak melihat seluruh ulasan
-      sanitizedReviews = proposal.reviews.map((r: any) => ({
+      sanitizedReviews = proposal.reviews.map((r) => ({
         id: r.id,
-        reviewer_slot: r.reviewer_slot,
-        skor: r.skor,
-        catatan: r.catatan,
-        is_locked: r.is_locked,
-        submitted_at: r.submitted_at,
+        reviewerSlot: r.reviewerSlot,
+        skorSubstansi: r.skorSubstansi ?? null,
+        skorMetodologi: r.skorMetodologi ?? null,
+        skorLuaran: r.skorLuaran ?? null,
+        skorTotal: r.skorTotal ?? null,
+        rekomendasiHasil: r.rekomendasiHasil ?? null,
+        catatanPenilaian: r.catatanPenilaian ?? null,
+        isLocked: Boolean(r.isLocked),
+        submittedAt: r.submittedAt ?? null,
+        statusVerifikasiRevisi: r.statusVerifikasiRevisi,
+        catatanVerifikasiRevisi: r.catatanVerifikasiRevisi ?? null,
+        verifiedRevisiAt: r.verifiedRevisiAt ?? null,
         reviewer: r.reviewer
           ? {
-              nama_lengkap: r.reviewer.nama_lengkap,
-              gelar: r.reviewer.gelar,
+              id: r.reviewer.id,
+              namaLengkap: r.reviewer.namaLengkap,
+              gelar: r.reviewer.gelar ?? null,
             }
           : null,
       }));
     }
   }
 
+  // Pada mode blind review, sembunyikan informasi anggaran POK, nomor izin prinsip,
+  // serta Nota Dinas yang tidak relevan dengan tugas pereviu
   return {
     id: proposal.id,
-    no_agenda: proposal.no_agenda,
-    no_registrasi: proposal.no_registrasi,
+    nomorProposal: proposal.nomorProposal ?? null,
     judul: proposal.judul,
-    skema: proposal.skema,
-    tahap: proposal.tahap,
-    status: proposal.status,
+    jenisKegiatan: proposal.jenisKegiatan as JenisKegiatan,
+    skema: proposal.skema ?? null,
+    tahunAnggaran: proposal.tahunAnggaran ?? new Date().getFullYear(),
+    fase: proposal.fase as ProposalPhase,
+    status: proposal.status as ProposalStatus,
     prodi: proposal.prodi,
-    kelompok_keilmuan: proposal.kelompok_keilmuan ?? null,
-    file_url: effectiveFileUrl,
-    skor_rata_rata: proposal.skor_rata_rata,
-    is_bypass: proposal.is_bypass,
-    alasan_bypass: proposal.alasan_bypass,
-    created_at: proposal.created_at,
-    ketua: sanitizedKetua,
+    kelompokKeilmuan: proposal.kelompokKeilmuan ?? null,
+    fileUrl: effectiveFileUrl,
+    laporanAkhirUrl: isBlindReview ? null : proposal.laporanAkhirUrl ?? null,
+    izinPrinsipAtasan: Boolean(proposal.izinPrinsipAtasan),
+    izinPrinsipNomor: isBlindReview ? null : proposal.izinPrinsipNomor ?? null,
+    kesesuaianRipRipkm: proposal.kesesuaianRipRipkm ?? null,
+    catatanKaprodi: isBlindReview ? null : proposal.catatanKaprodi ?? null,
+    kelengkapanBerkasValid: proposal.kelengkapanBerkasValid ?? null,
+    catatanKelengkapan: isBlindReview ? null : proposal.catatanKelengkapan ?? null,
+    statusAnggaranPok: isReviewer ? 'TERVERIFIKASI' : proposal.statusAnggaranPok ?? 'BELUM_DICEK',
+    paguAnggaran: isReviewer
+      ? null
+      : proposal.paguAnggaran != null
+      ? Number(proposal.paguAnggaran)
+      : null,
+    catatanAnggaranPok: isReviewer ? null : proposal.catatanAnggaranPok ?? null,
+    skorRataRata: isReviewer ? null : proposal.skorRataRata ?? null,
+    nomorNotaDinas: isReviewer ? null : proposal.nomorNotaDinas ?? null,
+    notaDinasUrl: isReviewer ? null : proposal.notaDinasUrl ?? null,
+    tteNotaDinasAt: isReviewer ? null : proposal.tteNotaDinasAt ?? null,
+    disposisiDirekturCatatan: isReviewer ? null : proposal.disposisiDirekturCatatan ?? null,
+    disposisiDirekturAt: isReviewer ? null : proposal.disposisiDirekturAt ?? null,
+    jenisDokumenAdministrasi: isReviewer ? null : proposal.jenisDokumenAdministrasi ?? null,
+    nomorDokumenAdministrasi: isReviewer ? null : proposal.nomorDokumenAdministrasi ?? null,
+    dokumenAdministrasiUrl: isReviewer ? null : proposal.dokumenAdministrasiUrl ?? null,
+    pengesahanDirekturAt: isReviewer ? null : proposal.pengesahanDirekturAt ?? null,
+    slaReviuMulaiAt: proposal.slaReviuMulaiAt ?? null,
+    slaReviuBatasAt: proposal.slaReviuBatasAt ?? null,
+    slaRevisiMulaiAt: proposal.slaRevisiMulaiAt ?? null,
+    slaRevisiBatasAt: proposal.slaRevisiBatasAt ?? null,
+    slaCekRevisiMulaiAt: proposal.slaCekRevisiMulaiAt ?? null,
+    slaCekRevisiBatasAt: proposal.slaCekRevisiBatasAt ?? null,
+    slaPelaksanaanMulaiAt: isReviewer ? null : proposal.slaPelaksanaanMulaiAt ?? null,
+    slaPelaksanaanBatasAt: isReviewer ? null : proposal.slaPelaksanaanBatasAt ?? null,
+    slaLaporanMulaiAt: isReviewer ? null : proposal.slaLaporanMulaiAt ?? null,
+    slaLaporanBatasAt: isReviewer ? null : proposal.slaLaporanBatasAt ?? null,
+    diarsipkanAt: proposal.diarsipkanAt ?? null,
+    createdAt: proposal.createdAt,
+    updatedAt: proposal.updatedAt ?? proposal.createdAt,
+    pemohon: sanitizedPemohon,
     members: sanitizedMembers,
     reviews: sanitizedReviews,
   };
 }
 
-/**
- * Menyaring daftar (array) objek proposal
- */
 export function sanitizeProposalListDto(
-  proposals: any[],
+  proposals: ProposalDtoInput[],
   activeRole: Role,
   currentUserId: string
 ): SanitizedProposalOutput[] {
