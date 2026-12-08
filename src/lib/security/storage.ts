@@ -166,8 +166,8 @@ export async function readStoredProposalFile(fileUrl: string): Promise<Buffer | 
   ];
 
   for (const dir of candidateDirs) {
-    const resolvedDir = path.resolve(dir);
-    const candidatePath = path.resolve(resolvedDir, baseName);
+    const resolvedDir = path.resolve(/*turbopackIgnore: true*/ dir);
+    const candidatePath = path.resolve(/*turbopackIgnore: true*/ resolvedDir, baseName);
     if (!candidatePath.startsWith(resolvedDir + path.sep)) {
       continue;
     }
