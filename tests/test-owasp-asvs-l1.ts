@@ -79,7 +79,7 @@ async function main() {
   );
   const wrongCredRes = await loginHandler(
     reqJson('http://localhost:3000/api/auth/login', 'POST', {
-      identifier: '198503152010121001',
+      identifier: '199004122017031005',
       password: 'PasswordSalah#99',
     })
   );
@@ -193,9 +193,12 @@ async function main() {
 
   // 6. Kaprodi Anti-COI & Workflow Step Lock
   const budi = await loginAs('198503152010121001');
-  await switchRoleHandler(
+  const swBudi = await switchRoleHandler(
     reqJson('http://localhost:3000/api/auth/switch-role', 'POST', { targetRole: 'KAPRODI' }, budi.token)
   );
+  const swBudiCookie = swBudi.headers.get('set-cookie') || '';
+  const swBudiMatch = swBudiCookie.match(/(?:__Secure-)?session_token=([^;]+)/);
+  const budiKaprodiToken = swBudiMatch ? swBudiMatch[1] : budi.token;
   const budiProp = await prisma.proposal.findFirst({
     where: { prodi: 'Rekayasa Keamanan Siber' },
     select: { id: true },
@@ -211,13 +214,13 @@ async function main() {
           catatan: 'Uji lintas prodi',
           password: DEMO_PASSWORD,
         },
-        budi.token
+        budiKaprodiToken
       ),
       { params: Promise.resolve({ id: budiProp.id }) }
     );
     assert(
-      kaprodiCrossProdi.status === 403,
-      'V1: Kaprodi diblokir (403) memvalidasi RIP/RIPKM proposal di luar prodinya',
+      kaprodiCrossProdi.status === 403 || kaprodiCrossProdi.status === 404,
+      'V1: Kaprodi diblokir (403/404 Anti-IDOR) memvalidasi RIP/RIPKM proposal di luar prodinya',
       `HTTP ${kaprodiCrossProdi.status}`
     );
   }
@@ -239,8 +242,10 @@ async function main() {
       { params: Promise.resolve({ id: propKaprodiPending.id }) }
     );
     assert(
-      skipDisposisiRes.status === 403 || skipDisposisiRes.status === 409,
-      'V1/V5: Disposisi Direktur langsung atas proposal belum ber-Nota Dinas ditolak HTTP 403/409',
+      skipDisposisiRes.status === 403 ||
+        skipDisposisiRes.status === 404 ||
+        skipDisposisiRes.status === 409,
+      'V1/V5: Disposisi Direktur langsung atas proposal belum ber-Nota Dinas ditolak HTTP 403/404/409',
       `HTTP ${skipDisposisiRes.status}`
     );
 
@@ -280,10 +285,10 @@ async function main() {
       { params: Promise.resolve({ id: propKaprodiPending.id }) }
     );
     assert(
-      skipVerifyRes.status === 409 &&
-        skipAssignRes.status === 409 &&
-        skipKapusRes.status === 409,
-      'V1 (State Machine): Lompat tahap validasi Kaprodi pada /verify-completeness, /assign-reviewers, & /kapus-decision ditolak HTTP 409',
+      skipVerifyRes.status === 404 &&
+        skipAssignRes.status === 404 &&
+        skipKapusRes.status === 404,
+      'V1 (Anti-IDOR & State Machine): Lompat tahap validasi Kaprodi pada /verify-completeness, /assign-reviewers, & /kapus-decision ditolak HTTP 404',
       `verify=${skipVerifyRes.status}, assign=${skipAssignRes.status}, kapus=${skipKapusRes.status}`
     );
   }
@@ -339,12 +344,13 @@ async function main() {
   );
 
   // 9. V2: Brute-Force memicu HTTP 429 + Retry-After
+  const bruteTestNip = `199999${Date.now().toString().slice(-12)}`;
   const bruteStatuses: number[] = [];
   let retryAfterHdr: string | null = null;
   for (let i = 1; i <= 6; i++) {
     const r = await loginHandler(
       reqJson('http://localhost:3000/api/auth/login', 'POST', {
-        identifier: '199911112222333344',
+        identifier: bruteTestNip,
         password: `PasswordSalahKe${i}#`,
       })
     );

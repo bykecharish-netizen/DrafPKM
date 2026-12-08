@@ -10,9 +10,98 @@ import {
   ProposalStatus,
   RevisionVerificationStatus,
 } from '@prisma/client';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { hashPassword } from '../src/lib/auth/password';
+import { sanitizePdfMetadata } from '../src/services/documentService';
 
 const prisma = new PrismaClient();
+
+async function buildAndStoreSeedPdf(params: {
+  uuid: string;
+  folder: 'proposals' | 'reports';
+  nomorProposal: string;
+  judul: string;
+  prodi: string;
+  authorLabel: string;
+  jenisKegiatan: string;
+  includeAuthorInContent?: boolean;
+}): Promise<string> {
+  const fileName = `doc-${params.uuid}.pdf`;
+  const fileUrl = `/uploads/${params.folder}/${fileName}`;
+
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595, 842]);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+  page.drawText('POLITEKNIK SIBER DAN SANDI NEGARA', {
+    x: 50,
+    y: 780,
+    size: 13,
+    font: fontBold,
+    color: rgb(0.04, 0.12, 0.29),
+  });
+  page.drawText('PUSAT PENELITIAN DAN PENGABDIAN KEPADA MASYARAKAT (PPM)', {
+    x: 50,
+    y: 760,
+    size: 10,
+    font: fontBold,
+    color: rgb(0.06, 0.46, 0.43),
+  });
+  page.drawText(`Dokumen Resmi SIM-PPM (${params.folder === 'reports' ? 'Laporan Akhir' : 'Usulan Proposal'})`, {
+    x: 50,
+    y: 725,
+    size: 11,
+    font: fontBold,
+  });
+  page.drawText(`Nomor: ${params.nomorProposal}`, { x: 50, y: 695, size: 10, font: fontRegular });
+  page.drawText(`Jenis Kegiatan: ${params.jenisKegiatan}`, { x: 50, y: 677, size: 10, font: fontRegular });
+  page.drawText(`Program Studi: ${params.prodi}`, { x: 50, y: 659, size: 10, font: fontRegular });
+  page.drawText(
+    `Pengusul: ${params.includeAuthorInContent === false ? '[PENELAAHAN ANONIM - BLIND REVIEW]' : params.authorLabel}`,
+    { x: 50, y: 641, size: 10, font: fontRegular }
+  );
+  page.drawText(`Judul: ${params.judul.slice(0, 85)}`, { x: 50, y: 610, size: 10, font: fontRegular });
+  if (params.judul.length > 85) {
+    page.drawText(params.judul.slice(85, 170), { x: 50, y: 594, size: 10, font: fontRegular });
+  }
+  page.drawText('Dokumen ini dibuat sesuai SOP 28/PS/09/2026 Poltek SSN.', {
+    x: 50,
+    y: 545,
+    size: 9,
+    font: fontRegular,
+    color: rgb(0.3, 0.35, 0.42),
+  });
+
+  if (params.includeAuthorInContent !== false) {
+    pdfDoc.setTitle(params.judul);
+    pdfDoc.setAuthor(params.authorLabel);
+    pdfDoc.setSubject(params.nomorProposal);
+  }
+
+  const rawBytes = Buffer.from(await pdfDoc.save());
+  const finalBytes =
+    params.includeAuthorInContent === false ? await sanitizePdfMetadata(rawBytes) : rawBytes;
+
+  await prisma.storedFile.upsert({
+    where: { fileUrl },
+    update: {
+      fileName,
+      mimeType: 'application/pdf',
+      sizeBytes: finalBytes.byteLength,
+      content: Uint8Array.from(finalBytes),
+    },
+    create: {
+      fileUrl,
+      fileName,
+      mimeType: 'application/pdf',
+      sizeBytes: finalBytes.byteLength,
+      content: Uint8Array.from(finalBytes),
+    },
+  });
+
+  return fileUrl;
+}
 
 // Password demo >= 12 karakter, memenuhi standar OWASP ASVS L1
 const DEMO_PASSWORD = 'PoltekSSN#Ppm2026!';
@@ -449,10 +538,37 @@ async function main() {
 
   const baseNow = new Date('2026-09-15T08:00:00Z');
 
+  // Siapkan berkas PDF persisten (asli + versi blind review bersih metadata) di tabel stored_files
+  const prop1FileUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000001',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PEN-2026-001',
+    judul:
+      'Implementasi Skema Enkripsi Homomorfik pada Protokol Pertukaran Kunci Berbasis Kisi (Lattice-Based Cryptography)',
+    prodi: 'Rekayasa Kriptografi',
+    authorLabel: 'Dr. Reza Firmansyah, S.ST., M.T. (NIP 199004122017031005)',
+    jenisKegiatan: 'PENELITIAN',
+    includeAuthorInContent: true,
+  });
+  const prop1SanitizedUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000101',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PEN-2026-001',
+    judul:
+      'Implementasi Skema Enkripsi Homomorfik pada Protokol Pertukaran Kunci Berbasis Kisi (Lattice-Based Cryptography)',
+    prodi: 'Rekayasa Kriptografi',
+    authorLabel: 'Anonim',
+    jenisKegiatan: 'PENELITIAN',
+    includeAuthorInContent: false,
+  });
+
   // 3. Proposal 1 (PENELITIAN): Fase 3 DALAM_PROSES_REVIU (tepat 3 Pereviu Internal, SLA 10 hari)
   const proposal1 = await prisma.proposal.upsert({
     where: { nomorProposal: 'PRP-PEN-2026-001' },
-    update: {},
+    update: {
+      fileUrl: prop1FileUrl,
+      sanitizedFileUrl: prop1SanitizedUrl,
+    },
     create: {
       nomorProposal: 'PRP-PEN-2026-001',
       judul:
@@ -465,8 +581,8 @@ async function main() {
       pemohonId: pemohonRk.id,
       prodi: 'Rekayasa Kriptografi',
       kelompokKeilmuan: 'Kriptografi Terapan',
-      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pen-2026-001.pdf',
-      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pen-2026-001.pdf',
+      fileUrl: prop1FileUrl,
+      sanitizedFileUrl: prop1SanitizedUrl,
       izinPrinsipAtasan: true,
       izinPrinsipNomor: 'IP-RK/021/IX/2026',
       kesesuaianRipRipkm: true,
@@ -573,10 +689,48 @@ async function main() {
     });
   }
 
+  const prop2FileUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000002',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PKM-2026-002',
+    judul:
+      'Pendampingan Keamanan Infrastruktur Siber dan Literasi Sandi pada Pemerintah Desa Digital Kabupaten Bogor',
+    prodi: 'Rekayasa Keamanan Siber',
+    authorLabel: 'Farhan Prasetyo, S.ST., M.T. (NIP 198901012015011099)',
+    jenisKegiatan: 'PENGABDIAN_MASYARAKAT',
+    includeAuthorInContent: true,
+  });
+  const prop2SanitizedUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000102',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PKM-2026-002',
+    judul:
+      'Pendampingan Keamanan Infrastruktur Siber dan Literasi Sandi pada Pemerintah Desa Digital Kabupaten Bogor',
+    prodi: 'Rekayasa Keamanan Siber',
+    authorLabel: 'Anonim',
+    jenisKegiatan: 'PENGABDIAN_MASYARAKAT',
+    includeAuthorInContent: false,
+  });
+  const prop2ReportUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000202',
+    folder: 'reports',
+    nomorProposal: 'PRP-PKM-2026-002',
+    judul:
+      'Laporan Akhir: Pendampingan Keamanan Infrastruktur Siber dan Literasi Sandi pada Pemerintah Desa Digital Kabupaten Bogor',
+    prodi: 'Rekayasa Keamanan Siber',
+    authorLabel: 'Farhan Prasetyo, S.ST., M.T. (NIP 198901012015011099)',
+    jenisKegiatan: 'PENGABDIAN_MASYARAKAT',
+    includeAuthorInContent: true,
+  });
+
   // 4. Proposal 2 (PENGABDIAN_MASYARAKAT): Fase 6 DIARSIPKAN (dokumen akhir Kepdir)
   const proposal2 = await prisma.proposal.upsert({
     where: { nomorProposal: 'PRP-PKM-2026-002' },
-    update: {},
+    update: {
+      fileUrl: prop2FileUrl,
+      sanitizedFileUrl: prop2SanitizedUrl,
+      laporanAkhirUrl: prop2ReportUrl,
+    },
     create: {
       nomorProposal: 'PRP-PKM-2026-002',
       judul:
@@ -589,9 +743,9 @@ async function main() {
       pemohonId: pemohonRks.id,
       prodi: 'Rekayasa Keamanan Siber',
       kelompokKeilmuan: 'Keamanan Jaringan & Sistem',
-      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pkm-2026-002.pdf',
-      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pkm-2026-002.pdf',
-      laporanAkhirUrl: 'https://storage.poltekssn.ac.id/laporan/lap-pkm-2026-002.pdf',
+      fileUrl: prop2FileUrl,
+      sanitizedFileUrl: prop2SanitizedUrl,
+      laporanAkhirUrl: prop2ReportUrl,
       izinPrinsipAtasan: true,
       izinPrinsipNomor: 'IP-RKS/008/III/2026',
       kesesuaianRipRipkm: true,
@@ -651,11 +805,37 @@ async function main() {
     });
   }
 
+  const prop3FileUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000003',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PEN-2026-003',
+    judul:
+      'Analisis Ketahanan Implementasi Hardware Security Module Berbasis FPGA Terhadap Side-Channel DPA',
+    prodi: 'Rekayasa Perangkat Keras Kriptografi',
+    authorLabel: 'Dr. Siti Aminah, S.Si., M.Sc. (NIP 198207102008122001)',
+    jenisKegiatan: 'PENELITIAN',
+    includeAuthorInContent: true,
+  });
+  const prop3SanitizedUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000103',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PEN-2026-003',
+    judul:
+      'Analisis Ketahanan Implementasi Hardware Security Module Berbasis FPGA Terhadap Side-Channel DPA',
+    prodi: 'Rekayasa Perangkat Keras Kriptografi',
+    authorLabel: 'Anonim',
+    jenisKegiatan: 'PENELITIAN',
+    includeAuthorInContent: false,
+  });
+
   // 5. Proposal 3 (PENELITIAN): Fase 2 MENUNGGU_PENUNJUKAN_REVIEWER
   // Ketua = reviewer1 (Dr. Siti Aminah) untuk menguji CoI Guard agar reviewer1 dikecualikan saat Kapus menunjuk 3 pereviu!
   const proposal3 = await prisma.proposal.upsert({
     where: { nomorProposal: 'PRP-PEN-2026-003' },
-    update: {},
+    update: {
+      fileUrl: prop3FileUrl,
+      sanitizedFileUrl: prop3SanitizedUrl,
+    },
     create: {
       nomorProposal: 'PRP-PEN-2026-003',
       judul:
@@ -668,8 +848,8 @@ async function main() {
       pemohonId: reviewer1.id,
       prodi: 'Rekayasa Perangkat Keras Kriptografi',
       kelompokKeilmuan: 'Hardware Security & Embedded Systems',
-      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pen-2026-003.pdf',
-      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pen-2026-003.pdf',
+      fileUrl: prop3FileUrl,
+      sanitizedFileUrl: prop3SanitizedUrl,
       izinPrinsipAtasan: true,
       izinPrinsipNomor: 'IP-RPKK/004/IX/2026',
       kesesuaianRipRipkm: true,
@@ -682,10 +862,36 @@ async function main() {
     },
   });
 
+  const prop4FileUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000004',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PKM-2026-004',
+    judul:
+      'Pelatihan Tanggap Insiden Siber dan Hardening Server Bagi Tim CSIRT Pemerintah Daerah',
+    prodi: 'Rekayasa Keamanan Siber',
+    authorLabel: 'Farhan Prasetyo, S.ST., M.T. (NIP 198901012015011099)',
+    jenisKegiatan: 'PENGABDIAN_MASYARAKAT',
+    includeAuthorInContent: true,
+  });
+  const prop4SanitizedUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000104',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PKM-2026-004',
+    judul:
+      'Pelatihan Tanggap Insiden Siber dan Hardening Server Bagi Tim CSIRT Pemerintah Daerah',
+    prodi: 'Rekayasa Keamanan Siber',
+    authorLabel: 'Anonim',
+    jenisKegiatan: 'PENGABDIAN_MASYARAKAT',
+    includeAuthorInContent: false,
+  });
+
   // 6. Proposal 4 (PENGABDIAN_MASYARAKAT): Fase 1 MENUNGGU_VALIDASI_KAPRODI
   await prisma.proposal.upsert({
     where: { nomorProposal: 'PRP-PKM-2026-004' },
-    update: {},
+    update: {
+      fileUrl: prop4FileUrl,
+      sanitizedFileUrl: prop4SanitizedUrl,
+    },
     create: {
       nomorProposal: 'PRP-PKM-2026-004',
       judul:
@@ -698,17 +904,43 @@ async function main() {
       pemohonId: pemohonRks.id,
       prodi: 'Rekayasa Keamanan Siber',
       kelompokKeilmuan: 'Keamanan Jaringan & Sistem',
-      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pkm-2026-004.pdf',
-      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pkm-2026-004.pdf',
+      fileUrl: prop4FileUrl,
+      sanitizedFileUrl: prop4SanitizedUrl,
       izinPrinsipAtasan: true,
       izinPrinsipNomor: 'IP-RKS/019/IX/2026',
     },
   });
 
+  const prop5FileUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000005',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PEN-2026-005',
+    judul:
+      'Deteksi Anomali Lalu Lintas Terenkripsi pada Infrastruktur SCADA Gardu Induk Menggunakan eBPF',
+    prodi: 'Rekayasa Kriptografi',
+    authorLabel: 'Dr. Reza Firmansyah, S.ST., M.T. (NIP 199004122017031005)',
+    jenisKegiatan: 'PENELITIAN',
+    includeAuthorInContent: true,
+  });
+  const prop5SanitizedUrl = await buildAndStoreSeedPdf({
+    uuid: '11111111-1111-4111-8111-000000000105',
+    folder: 'proposals',
+    nomorProposal: 'PRP-PEN-2026-005',
+    judul:
+      'Deteksi Anomali Lalu Lintas Terenkripsi pada Infrastruktur SCADA Gardu Induk Menggunakan eBPF',
+    prodi: 'Rekayasa Kriptografi',
+    authorLabel: 'Anonim',
+    jenisKegiatan: 'PENELITIAN',
+    includeAuthorInContent: false,
+  });
+
   // 7. Proposal 5 (PENELITIAN): Fase 3 REVISI_HASIL_REVIU (SLA revisi 3 hari)
   const proposal5 = await prisma.proposal.upsert({
     where: { nomorProposal: 'PRP-PEN-2026-005' },
-    update: {},
+    update: {
+      fileUrl: prop5FileUrl,
+      sanitizedFileUrl: prop5SanitizedUrl,
+    },
     create: {
       nomorProposal: 'PRP-PEN-2026-005',
       judul:
@@ -721,8 +953,8 @@ async function main() {
       pemohonId: pemohonRk.id,
       prodi: 'Rekayasa Kriptografi',
       kelompokKeilmuan: 'Kriptografi Terapan',
-      fileUrl: 'https://storage.poltekssn.ac.id/proposals/prp-pen-2026-005.pdf',
-      sanitizedFileUrl: 'https://storage.poltekssn.ac.id/proposals/sanitized-prp-pen-2026-005.pdf',
+      fileUrl: prop5FileUrl,
+      sanitizedFileUrl: prop5SanitizedUrl,
       izinPrinsipAtasan: true,
       izinPrinsipNomor: 'IP-RK/030/IX/2026',
       kesesuaianRipRipkm: true,

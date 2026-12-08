@@ -12,10 +12,8 @@ interface RateLimitRecord {
 }
 
 const RATE_LIMIT_STORE = new Map<string, RateLimitRecord>();
-const IP_SPRAY_STORE = new Map<string, RateLimitRecord>();
 
 export const MAX_FAILED_ATTEMPTS = 5;
-export const MAX_IP_FAILED_ATTEMPTS = 20;
 export const WINDOW_MS = 15 * 60 * 1000; // 15 menit
 export const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 menit
 
@@ -105,15 +103,6 @@ function bumpStoreRecord(
 }
 
 export function checkRateLimit(ip: string, identifier: string): RateLimitStatus {
-  const ipStatus = checkStoreRecord(
-    IP_SPRAY_STORE,
-    (ip || 'unknown').trim().slice(0, 64),
-    MAX_IP_FAILED_ATTEMPTS
-  );
-  if (ipStatus.isBlocked) {
-    return ipStatus;
-  }
-
   return checkStoreRecord(
     RATE_LIMIT_STORE,
     getRateLimitKey(ip, identifier),
@@ -122,11 +111,13 @@ export function checkRateLimit(ip: string, identifier: string): RateLimitStatus 
 }
 
 /**
- * Pemeriksaan Rate Limit Persisten (gabungan in-memory + AuditLog PostgreSQL lintas instance).
+ * Pemeriksaan Rate Limit Persisten per akun/identifier (in-memory + AuditLog PostgreSQL lintas instance).
+ * Maksimal 5 kali percobaan gagal per akun/identifier dalam jendela 15 menit.
  */
 export async function checkRateLimitPersistent(
   ip: string,
-  identifier: string
+  identifier: string,
+  options?: { onlyInvalidPayload?: boolean }
 ): Promise<RateLimitStatus> {
   const memStatus = checkRateLimit(ip, identifier);
   if (memStatus.isBlocked) {
@@ -137,41 +128,25 @@ export async function checkRateLimitPersistent(
   const normalizedId = normalizeRateLimitIdentifier(identifier);
   const now = Date.now();
   const windowSince = new Date(now - WINDOW_MS);
+  const actionsToCheck = options?.onlyInvalidPayload
+    ? ['LOGIN_INVALID_PAYLOAD', 'LOGIN_SUCCESS']
+    : ['LOGIN_FAILED', 'LOGIN_INVALID_PAYLOAD', 'LOGIN_SUCCESS'];
 
   try {
-    const [recentByTarget, recentIpCount] = await Promise.all([
-      prisma.auditLog.findMany({
-        where: {
-          ipAddress: sanitizedIp,
-          createdAt: { gte: windowSince },
-          action: {
-            in: ['LOGIN_FAILED', 'LOGIN_INVALID_PAYLOAD', 'LOGIN_SUCCESS'],
-          },
-          OR: [{ targetId: normalizedId }, { targetId: identifier.trim() }],
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 25,
-        select: {
-          action: true,
-          createdAt: true,
-        },
-      }),
-      prisma.auditLog.count({
-        where: {
-          ipAddress: sanitizedIp,
-          createdAt: { gte: windowSince },
-          action: { in: ['LOGIN_FAILED', 'LOGIN_INVALID_PAYLOAD'] },
-        },
-      }),
-    ]);
-
-    if (recentIpCount >= MAX_IP_FAILED_ATTEMPTS) {
-      return {
-        isBlocked: true,
-        remainingAttempts: 0,
-        retryAfterSeconds: Math.ceil(WINDOW_MS / 1000),
-      };
-    }
+    const recentByTarget = await prisma.auditLog.findMany({
+      where: {
+        ipAddress: sanitizedIp,
+        createdAt: { gte: windowSince },
+        action: { in: actionsToCheck },
+        OR: [{ targetId: normalizedId }, { targetId: identifier.trim() }],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+      select: {
+        action: true,
+        createdAt: true,
+      },
+    });
 
     let consecutiveDbFailures = 0;
     let oldestFailureMs = now;
@@ -218,13 +193,11 @@ export async function checkRateLimitPersistent(
 
 export function recordFailedAttempt(ip: string, identifier: string): RateLimitStatus {
   const cleanIp = (ip || 'unknown').trim().slice(0, 64);
-  const ipStatus = bumpStoreRecord(IP_SPRAY_STORE, cleanIp, MAX_IP_FAILED_ATTEMPTS);
-  const pairStatus = bumpStoreRecord(
+  return bumpStoreRecord(
     RATE_LIMIT_STORE,
     getRateLimitKey(cleanIp, identifier),
     MAX_FAILED_ATTEMPTS
   );
-  return ipStatus.isBlocked ? ipStatus : pairStatus;
 }
 
 export function resetRateLimit(ip: string, identifier: string): void {
@@ -314,11 +287,6 @@ if (typeof setInterval !== 'undefined') {
     for (const [key, record] of RATE_LIMIT_STORE.entries()) {
       if (now - record.windowStart > WINDOW_MS) {
         RATE_LIMIT_STORE.delete(key);
-      }
-    }
-    for (const [key, record] of IP_SPRAY_STORE.entries()) {
-      if (now - record.windowStart > WINDOW_MS) {
-        IP_SPRAY_STORE.delete(key);
       }
     }
   }, 5 * 60 * 1000).unref?.();

@@ -325,3 +325,16 @@ model AuditLog {
   @@index([createdAt])
   @@map("audit_logs")
 }
+
+/// Penyimpanan biner berkas PDF persisten (kompatibel serverless Vercel & lokal privat)
+model StoredFile {
+  id        String   @id @default(uuid())
+  fileUrl   String   @unique @map("file_url")
+  fileName  String   @map("file_name")
+  mimeType  String   @default("application/pdf") @map("mime_type")
+  sizeBytes Int      @map("size_bytes")
+  content   Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("stored_files")
+}

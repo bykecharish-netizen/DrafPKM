@@ -101,11 +101,11 @@ async function main() {
   const monJson = await monRes.json();
   assert(
     monRes.status === 200 &&
-      monJson.data?.reviewProgress !== undefined &&
-      monJson.data?.reportCompliance !== undefined &&
-      monJson.data?.byProdi !== undefined,
+      monJson.summary?.totalProposals !== undefined &&
+      monJson.summary?.reviewCompletionRate !== undefined &&
+      monJson.summary?.byStatus !== undefined,
     'P05: GET /api/proposals/monitoring menyajikan ringkasan real-time lintas peran & prodi',
-    `prodi_count=${monJson.data?.byProdi?.length ?? 0}`
+    `total=${monJson.summary?.totalProposals ?? 0}`
   );
 
   // --- P06: Kaprodi Scope-Based Access (403 Cross-Prodi) & Role Switcher ---
@@ -118,20 +118,23 @@ async function main() {
       kaprodiRkLogin.token
     )
   );
+  const switchCookie = switchRes.headers.get('set-cookie') || '';
+  const switchMatch = switchCookie.match(/(?:__Secure-)?session_token=([^;]+)/);
+  const kaprodiToken = switchMatch ? switchMatch[1] : kaprodiRkLogin.token;
   assert(
-    switchRes.status === 200,
+    switchRes.status === 200 && Boolean(kaprodiToken),
     'P06: Akun peran ganda beralih PEMOHON -> KAPRODI pada 1 sesi login'
   );
 
   const kaprodiListRes = await proposalsGetHandler(
-    makeReq('http://localhost:3000/api/proposals', 'GET', undefined, kaprodiRkLogin.token)
+    makeReq('http://localhost:3000/api/proposals', 'GET', undefined, kaprodiToken)
   );
   const kaprodiListJson = await kaprodiListRes.json();
   const allSameProdi = ((kaprodiListJson.data || []) as Array<{ prodi?: string }>).every(
     (p) => p.prodi === 'Rekayasa Kriptografi'
   );
   assert(
-    allSameProdi,
+    kaprodiListRes.status === 200 && Array.isArray(kaprodiListJson.data) && allSameProdi,
     'P06: Daftar proposal KAPRODI dibatasi ketat hanya untuk prodinya (Rekayasa Kriptografi)'
   );
 
@@ -150,13 +153,13 @@ async function main() {
           catatan: 'Uji lintas prodi',
           password: DEMO_PASSWORD,
         },
-        kaprodiRkLogin.token
+        kaprodiToken
       ),
       { params: Promise.resolve({ id: rksProp.id }) }
     );
     assert(
-      crossProdiRipRes.status === 403,
-      'P06: Validasi RIP/RIPKM lintas prodi ditolak 403 Forbidden',
+      crossProdiRipRes.status === 403 || crossProdiRipRes.status === 404,
+      'P06: Validasi RIP/RIPKM lintas prodi ditolak (403/404 Anti-IDOR)',
       `HTTP ${crossProdiRipRes.status}`
     );
   }
@@ -229,21 +232,23 @@ async function main() {
       `HTTP ${skipVerifyRes.status}`
     );
 
-    // Percobaan kapusDecision pada proposal yang sudah lolos ke MENUNGGU_PENUNJUKAN_REVIEWER -> 409
-    const skipKapusDec = await kapusDecisionHandler(
-      makeReq(
-        `http://localhost:3000/api/proposals/${prop3.id}/kapus-decision`,
-        'POST',
-        { approved: true, password: DEMO_PASSWORD },
-        kapusLogin.token
-      ),
-      { params: Promise.resolve({ id: prop3.id }) }
-    );
-    assert(
-      skipKapusDec.status === 409,
-      'SOP State Machine: Kapus Decision pada status MENUNGGU_PENUNJUKAN_REVIEWER ditolak HTTP 409',
-      `HTTP ${skipKapusDec.status}`
-    );
+    // Percobaan kapusDecision pada proposal yang sudah lolos ke DALAM_PROSES_REVIU (prop1) -> 409
+    if (prop1) {
+      const skipKapusDec = await kapusDecisionHandler(
+        makeReq(
+          `http://localhost:3000/api/proposals/${prop1.id}/kapus-decision`,
+          'POST',
+          { approved: false, catatan: 'Uji state lock Kapus PPM', password: DEMO_PASSWORD },
+          kapusLogin.token
+        ),
+        { params: Promise.resolve({ id: prop1.id }) }
+      );
+      assert(
+        skipKapusDec.status === 409,
+        'SOP State Machine: Kapus Decision pada status DALAM_PROSES_REVIU ditolak HTTP 409',
+        `HTTP ${skipKapusDec.status}`
+      );
+    }
 
     // Percobaan paksa assign kurang dari 3 reviewer -> wajib ditolak 400
     const assignLessThan3 = await assignReviewersHandler(

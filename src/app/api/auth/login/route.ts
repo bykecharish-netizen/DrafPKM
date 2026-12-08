@@ -68,8 +68,10 @@ export async function POST(request: NextRequest) {
   const sanitizedRawId = sanitizeLogInput(rawIdentifierCandidate);
   const rateLimitTarget = normalizeRateLimitIdentifier(sanitizedRawId || clientIp);
 
-  // 1. Pemeriksaan Rate Limit persisten per IP & identifier SEBELUM validasi Zod
-  const preCheckLimit = await checkRateLimitPersistent(clientIp, rateLimitTarget);
+  // 1. Pemeriksaan Rate Limit payload ilegal per target SEBELUM validasi Zod
+  const preCheckLimit = await checkRateLimitPersistent(clientIp, rateLimitTarget, {
+    onlyInvalidPayload: true,
+  });
   if (preCheckLimit.isBlocked) {
     const retrySec = preCheckLimit.retryAfterSeconds ?? 900;
     await logAuditEvent({
@@ -121,84 +123,84 @@ export async function POST(request: NextRequest) {
   const inputIdentifier = parsed.data.identifier;
   const sanitizedIdentifier = normalizeRateLimitIdentifier(sanitizeLogInput(inputIdentifier));
 
-  const rateLimitStatus = await checkRateLimitPersistent(clientIp, sanitizedIdentifier);
-  if (rateLimitStatus.isBlocked) {
-    const retrySec = rateLimitStatus.retryAfterSeconds ?? 900;
-    await logAuditEvent({
-      actorId: null,
-      activeRole: null,
-      action: 'LOGIN_BLOCKED_RATE_LIMIT',
-      targetType: 'AUTH',
-      targetId: sanitizedIdentifier,
-      metadata: { retryAfterSeconds: retrySec },
-      ipAddress: clientIp,
-    });
-
-    return NextResponse.json(
-      {
-        error: 'Terlalu banyak percobaan login gagal. Silakan coba lagi nanti.',
-        retryAfterSeconds: retrySec,
-      },
-      {
-        status: 429,
-        headers: {
-          'Retry-After': String(retrySec),
-          ...NO_CACHE_HEADERS,
-        },
-      }
-    );
-  }
-
   try {
     // 3. Cari akun pengguna di PostgreSQL (Prisma parameterized query)
     const user = await prisma.user.findFirst({
-    where: {
-      OR: [
-        { nip: inputIdentifier },
-        { email: { equals: inputIdentifier, mode: 'insensitive' } },
-      ],
-    },
-    include: {
-      roles: {
-        where: { isActive: true },
+      where: {
+        OR: [
+          { nip: inputIdentifier },
+          { email: { equals: inputIdentifier, mode: 'insensitive' } },
+        ],
       },
-    },
-  });
-
-  // 4. Periksa lockout tingkat akun pada User (Anti-Brute-Force lintas IP)
-  if (user) {
-    const lockStatus = checkAccountLockout({
-      failedLoginAttempts: user.failedLoginAttempts,
-      lockedUntil: user.lockedUntil,
+      include: {
+        roles: {
+          where: { isActive: true },
+        },
+      },
     });
 
-    if (lockStatus.isBlocked) {
-      const retrySec = lockStatus.retryAfterSeconds ?? 900;
-      await logAuditEvent({
-        actorId: user.id,
-        activeRole: null,
-        action: 'LOGIN_BLOCKED_LOCKOUT',
-        targetType: 'AUTH',
-        targetId: sanitizedIdentifier,
-        metadata: { retryAfterSeconds: retrySec },
-        ipAddress: clientIp,
+    // 4. Batas maksimal 5 kali gagal login PER AKUN (atau per identifier jika akun tidak terdaftar)
+    if (user) {
+      const lockStatus = checkAccountLockout({
+        failedLoginAttempts: user.failedLoginAttempts,
+        lockedUntil: user.lockedUntil,
       });
 
-      return NextResponse.json(
-        {
-          error: 'Terlalu banyak percobaan login gagal. Silakan coba lagi nanti.',
-          retryAfterSeconds: retrySec,
-        },
-        {
-          status: 429,
-          headers: {
-            'Retry-After': String(retrySec),
-            ...NO_CACHE_HEADERS,
+      if (lockStatus.isBlocked) {
+        const retrySec = lockStatus.retryAfterSeconds ?? 900;
+        await logAuditEvent({
+          actorId: user.id,
+          activeRole: null,
+          action: 'LOGIN_BLOCKED_LOCKOUT',
+          targetType: 'AUTH',
+          targetId: sanitizedIdentifier,
+          metadata: { retryAfterSeconds: retrySec },
+          ipAddress: clientIp,
+        });
+
+        return NextResponse.json(
+          {
+            error: 'Terlalu banyak percobaan login gagal. Silakan coba lagi nanti.',
+            retryAfterSeconds: retrySec,
           },
-        }
-      );
+          {
+            status: 429,
+            headers: {
+              'Retry-After': String(retrySec),
+              ...NO_CACHE_HEADERS,
+            },
+          }
+        );
+      }
+    } else {
+      const rateLimitStatus = await checkRateLimitPersistent(clientIp, sanitizedIdentifier);
+      if (rateLimitStatus.isBlocked) {
+        const retrySec = rateLimitStatus.retryAfterSeconds ?? 900;
+        await logAuditEvent({
+          actorId: null,
+          activeRole: null,
+          action: 'LOGIN_BLOCKED_RATE_LIMIT',
+          targetType: 'AUTH',
+          targetId: sanitizedIdentifier,
+          metadata: { retryAfterSeconds: retrySec },
+          ipAddress: clientIp,
+        });
+
+        return NextResponse.json(
+          {
+            error: 'Terlalu banyak percobaan login gagal. Silakan coba lagi nanti.',
+            retryAfterSeconds: retrySec,
+          },
+          {
+            status: 429,
+            headers: {
+              'Retry-After': String(retrySec),
+              ...NO_CACHE_HEADERS,
+            },
+          }
+        );
+      }
     }
-  }
 
   // 5. Verifikasi kata sandi konstan-waktu (memakai hash dummy jika user tidak ada)
   const isPasswordValid = user
@@ -214,9 +216,10 @@ export async function POST(request: NextRequest) {
     isPasswordValid;
 
   if (!canAuthenticate) {
-    recordFailedAttempt(clientIp, sanitizedIdentifier);
     if (user) {
       await recordAccountFailedAttempt(user.id);
+    } else {
+      recordFailedAttempt(clientIp, sanitizedIdentifier);
     }
 
     await logAuditEvent({

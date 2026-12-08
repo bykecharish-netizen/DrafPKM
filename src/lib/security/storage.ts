@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
+import { prisma } from '@/lib/db/prisma';
 
 export class FileValidationError extends Error {
   statusCode: number;
@@ -132,10 +133,33 @@ export async function saveProposalFile(
     }
   }
 
+  const fileUrl = `/uploads/${safeFolder}/${safeFileName}`;
+
+  try {
+    await prisma.storedFile.upsert({
+      where: { fileUrl },
+      update: {
+        fileName: safeFileName,
+        mimeType: 'application/pdf',
+        sizeBytes: fileBuffer.byteLength,
+        content: Uint8Array.from(fileBuffer),
+      },
+      create: {
+        fileUrl,
+        fileName: safeFileName,
+        mimeType: 'application/pdf',
+        sizeBytes: fileBuffer.byteLength,
+        content: Uint8Array.from(fileBuffer),
+      },
+    });
+  } catch (dbErr) {
+    console.warn('[STORAGE_DB_PERSIST_SKIPPED]', dbErr instanceof Error ? dbErr.message : dbErr);
+  }
+
   return {
     fileName: safeFileName,
     filePath: fullFilePath,
-    fileUrl: `/uploads/${safeFolder}/${safeFileName}`,
+    fileUrl,
     fileSize: fileBuffer.byteLength,
   };
 }
@@ -174,6 +198,18 @@ export async function readStoredProposalFile(fileUrl: string): Promise<Buffer | 
     if (fs.existsSync(/*turbopackIgnore: true*/ candidatePath)) {
       return fs.promises.readFile(/*turbopackIgnore: true*/ candidatePath);
     }
+  }
+
+  try {
+    const stored = await prisma.storedFile.findUnique({
+      where: { fileUrl },
+      select: { content: true },
+    });
+    if (stored?.content) {
+      return Buffer.from(stored.content);
+    }
+  } catch (dbErr) {
+    console.warn('[STORAGE_DB_READ_FAILED]', dbErr instanceof Error ? dbErr.message : dbErr);
   }
 
   return null;
