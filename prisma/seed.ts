@@ -103,8 +103,8 @@ async function buildAndStoreSeedPdf(params: {
   return fileUrl;
 }
 
-// Password demo >= 12 karakter, memenuhi standar OWASP ASVS L1
-const DEMO_PASSWORD = 'PoltekSSN#Ppm2026!';
+// Password demo dummy >= 12 karakter (dapat dioverride via env SEED_DEMO_PASSWORD)
+const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'PoltekSSN#Ppm2026!';
 
 function addDays(base: Date, days: number): Date {
   return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);

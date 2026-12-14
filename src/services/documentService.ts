@@ -76,8 +76,26 @@ export async function generateApprovalQR(
   });
 }
 
+const globalForDocSigning = globalThis as unknown as {
+  __devDocSigningSecret?: string;
+};
+
 function getSigningSecret(): string {
-  return process.env.SESSION_SECRET || 'poltek-ssn-doc-secret-2026';
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 32) {
+    return envSecret;
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'SESSION_SECRET wajib dikonfigurasi (minimal 32 karakter) pada lingkungan produksi.'
+    );
+  }
+
+  if (!globalForDocSigning.__devDocSigningSecret) {
+    globalForDocSigning.__devDocSigningSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return globalForDocSigning.__devDocSigningSecret;
 }
 
 export function generateSignedDocumentToken(
