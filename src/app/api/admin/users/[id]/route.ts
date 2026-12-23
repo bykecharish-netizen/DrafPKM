@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { requireRole } from '@/lib/rbac/requireRole';
-import { invalidateUserSessions } from '@/lib/auth/session';
 import { adminManageUserSchema } from '@/lib/rbac/dto';
 import { NO_CACHE_HEADERS, validateUuidParam } from '@/lib/rbac/proposalHelpers';
 import { sanitizePlainText } from '@/lib/security/sanitization';
@@ -163,7 +162,15 @@ export async function PATCH(
     },
   };
 
-  const updatedUser = await prisma.$transaction(async (tx) => {
+  const shouldInvalidate =
+    Boolean(normalizedRoleSpecs) ||
+    payload.isActive === false ||
+    (payload.verificationStatus !== undefined && payload.verificationStatus !== 'VERIFIED') ||
+    payload.availabilityStatus === 'NONAKTIF';
+
+  // ASVS v5.0.0-7.4.2: Pembaruan status/penonaktifan akun dan penghapusan SELURUH sesi aktif
+  // dijalankan secara atomik dalam satu transaksi database.
+  const { updatedUser, invalidatedSessions } = await prisma.$transaction(async (tx) => {
     if (normalizedRoleSpecs) {
       await tx.userRole.deleteMany({
         where: { userId: idCheck.id },
@@ -180,19 +187,23 @@ export async function PATCH(
       });
     }
 
-    return tx.user.update({
+    const nextUser = await tx.user.update({
       where: { id: idCheck.id },
       data: updateData,
       select: userSelect,
     });
+
+    let deletedCount = 0;
+    if (shouldInvalidate) {
+      const del = await tx.session.deleteMany({
+        where: { userId: idCheck.id },
+      });
+      deletedCount = del.count;
+    }
+
+    return { updatedUser: nextUser, invalidatedSessions: deletedCount };
   });
 
-  const shouldInvalidate =
-    Boolean(normalizedRoleSpecs) ||
-    payload.isActive === false ||
-    (payload.verificationStatus !== undefined && payload.verificationStatus !== 'VERIFIED');
-
-  const invalidatedSessions = shouldInvalidate ? await invalidateUserSessions(idCheck.id) : 0;
   const nextRoles = updatedUser.roles.map((r) => r.role);
 
   await logAuditEvent({

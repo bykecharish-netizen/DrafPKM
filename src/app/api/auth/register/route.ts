@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Prisma, Role, VerificationStatus, AvailabilityStatus } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { hashPassword, validatePassword } from '@/lib/auth/password';
+import {
+  checkScopedRateLimit,
+  normalizeRateLimitIdentifier,
+  recordScopedFailedAttempt,
+  resetScopedRateLimit,
+} from '@/lib/auth/rate-limit';
 import { extractClientIp, logAuditEvent, sanitizeLogInput } from '@/lib/security/audit';
 import { registerSchema } from '@/lib/validation/authSchemas';
 
@@ -40,8 +46,36 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const rawNipCandidate =
+      typeof rawBody === 'object' && rawBody !== null && !Array.isArray(rawBody)
+        ? String((rawBody as Record<string, unknown>).nip || '')
+        : '';
+    const rateLimitTarget = normalizeRateLimitIdentifier(
+      sanitizeLogInput(rawNipCandidate) || clientIp
+    );
+
+    // ASVS v5.0.0-6.3.1: Rate limiting per (IP, identifier) pada endpoint registrasi/aktivasi
+    const rateStatus = checkScopedRateLimit('register', clientIp, rateLimitTarget);
+    if (rateStatus.isBlocked) {
+      const retrySec = rateStatus.retryAfterSeconds ?? 60;
+      return NextResponse.json(
+        {
+          error: 'Terlalu banyak percobaan registrasi gagal. Silakan coba lagi nanti.',
+          retryAfterSeconds: retrySec,
+        },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(retrySec),
+            ...NO_CACHE_HEADERS,
+          },
+        }
+      );
+    }
+
     const parseResult = registerSchema.safeParse(rawBody);
     if (!parseResult.success) {
+      recordScopedFailedAttempt('register', clientIp, rateLimitTarget);
       return NextResponse.json(
         {
           error: parseResult.error.issues[0]?.message || 'Data registrasi tidak valid',
@@ -53,9 +87,10 @@ export async function POST(request: NextRequest) {
     const { nip, email, noHp, password } = parseResult.data;
     const cleanNip = sanitizeLogInput(nip);
 
-    // 1. Validasi kebijakan kata sandi ASVS V2 (>= 12 karakter, anti-weak, anti-NIP/email)
+    // 1. Validasi kebijakan kata sandi ASVS v5.0.0-6.2.1, 6.2.4, 6.2.5 (>= 8 karakter, anti-3000-common, tanpa aturan komposisi)
     const passValidation = validatePassword(password, nip, email);
     if (!passValidation.isValid) {
+      recordScopedFailedAttempt('register', clientIp, cleanNip);
       return NextResponse.json(
         { error: passValidation.error || 'Kata sandi tidak memenuhi syarat keamanan.' },
         { status: 400, headers: NO_CACHE_HEADERS }
@@ -74,6 +109,7 @@ export async function POST(request: NextRequest) {
       masterPegawai.email.toLowerCase() === email.toLowerCase();
 
     if (!isMasterMatch) {
+      recordScopedFailedAttempt('register', clientIp, cleanNip);
       await logAuditEvent({
         actorId: null,
         activeRole: null,
@@ -110,6 +146,7 @@ export async function POST(request: NextRequest) {
     });
 
     if (existingUser) {
+      recordScopedFailedAttempt('register', clientIp, cleanNip);
       await logAuditEvent({
         actorId: null,
         activeRole: null,
@@ -126,8 +163,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 4. Hash kata sandi dengan bcrypt salt unik (cost 12)
+    // 4. Hash kata sandi dengan scrypt tanpa pemotongan 72-byte (ASVS v5.0.0-6.2.8)
     const passwordHash = await hashPassword(password, nip, masterPegawai.email);
+    resetScopedRateLimit('register', clientIp, cleanNip);
 
     // 5. Tetapkan peran awal secara otomatis di server (PEMOHON untuk dosen)
     const newUser = await prisma.user.create({

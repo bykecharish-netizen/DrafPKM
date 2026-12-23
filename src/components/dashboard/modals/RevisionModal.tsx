@@ -1,9 +1,18 @@
 'use client';
 
 import React, { useState } from 'react';
-import { AlertCircle, Clock, UploadCloud, X } from 'lucide-react';
+import { Clock, UploadCloud } from 'lucide-react';
 import { formatSlaCountdown, type SopProposalItem } from '@/types/proposal';
 import { apiUrl } from '@/lib/utils/basePath';
+import {
+  NB_BTN_PRIMARY,
+  NB_BTN_SECONDARY,
+  NB_INPUT_CLASS,
+  NB_LABEL_CLASS,
+  NeoBrutalAlert,
+  NeoBrutalModal,
+  validateClientPdfFile,
+} from '@/components/dashboard/ui/NeoBrutalModal';
 
 interface RevisionModalProps {
   isOpen: boolean;
@@ -37,13 +46,10 @@ export default function RevisionModal({
     e.preventDefault();
     setErrorMessage(null);
 
-    if (!file) {
-      setErrorMessage('Berkas perbaikan proposal format .PDF wajib diunggah.');
-      return;
-    }
-
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      setErrorMessage('Format berkas harus berupa dokumen .PDF yang sah.');
+    // ASVS v5.0.0-5.2.1 & v5.0.0-5.2.2: Pra-validasi ukuran (<=10 MB), ekstensi, MIME, dan magic bytes %PDF-
+    const fileError = await validateClientPdfFile(file);
+    if (fileError || !file) {
+      setErrorMessage(fileError || 'Berkas perbaikan proposal format .PDF wajib diunggah.');
       return;
     }
 
@@ -79,108 +85,77 @@ export default function RevisionModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 bg-[#0B1F4B]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+    <NeoBrutalModal
+      isOpen={isOpen && Boolean(proposal)}
+      onClose={onClose}
+      title="Unggah Perbaikan / Revisi Proposal"
+      subtitle="Perbarui dokumen PDF sesuai catatan penelaah atau verifikator"
+      icon={<UploadCloud className="w-4 h-4" />}
+      maxWidthClass="max-w-lg"
     >
-      <div className="bg-white rounded-xl max-w-lg w-full border border-[#E2E8F0] shadow-2xl my-8 overflow-hidden">
-        <div className="h-[2px] w-full bg-[#BE123C]" />
-        <div className="p-6">
-          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-            <div className="flex items-center gap-2">
-              <UploadCloud className="w-5 h-5 text-[#B45309]" />
-              <h3 className="text-base font-bold text-[#0B1F4B]">
-                Unggah Perbaikan / Revisi Proposal
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 rounded-lg text-slate-400 hover:text-[#0B1F4B] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      {errorMessage && <NeoBrutalAlert tone="error">{errorMessage}</NeoBrutalAlert>}
 
-          {errorMessage && (
-            <div className="mt-3 p-3 bg-[#FFF1F2] border border-[#FECDD3] rounded-lg text-xs text-[#BE123C] flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          <div className="mt-4 p-3.5 bg-[#F4F7FB] border border-[#E2E8F0] rounded-xl text-xs space-y-1.5">
-            <div className="flex items-center justify-between font-mono">
-              <span className="text-slate-500">Nomor Proposal:</span>
-              <span className="font-semibold text-[#1D5FD6]">
-                {proposal.nomorProposal || proposal.id}
-              </span>
-            </div>
-            <p className="font-semibold text-[#0B1F4B]">{proposal.judul}</p>
-            {slaInfo && (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-mono text-[11px] font-semibold">
-                <Clock className="w-3.5 h-3.5" />
-                <span>{slaInfo}</span>
-              </div>
-            )}
-            {returnReason && (
-              <div className="pt-2 border-t border-[#E2E8F0]">
-                <span className="text-[11px] font-semibold text-[#BE123C]">
-                  Catatan Pengembalian:
-                </span>
-                <p className="text-slate-700 mt-0.5">{returnReason}</p>
-              </div>
-            )}
-          </div>
-
-          <form className="mt-4 space-y-3.5" onSubmit={handleSubmit}>
-            <div>
-              <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
-                Ringkasan Perbaikan / Tanggapan Revisi
-              </label>
-              <textarea
-                rows={3}
-                className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
-                placeholder="Jelaskan perbaikan yang telah dilakukan terhadap catatan revisi..."
-                value={catatanRevisi}
-                onChange={(e) => setCatatanRevisi(e.target.value)}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
-                Berkas Dokumen Revisi (.PDF maks 10 MB) *
-              </label>
-              <input
-                accept=".pdf,application/pdf"
-                className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#FFFBEB] file:text-[#B45309]"
-                required
-                type="file"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
-              />
-            </div>
-
-            <div className="pt-2 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={isLoading}
-                className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 hover:bg-[#F4F7FB] cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="px-4 py-2 rounded-lg bg-[#B45309] hover:bg-[#92400E] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {isLoading ? 'Mengunggah...' : 'Unggah Berkas Revisi'}
-              </button>
-            </div>
-          </form>
+      <div className="p-3.5 bg-[#FAF7F0] border-2 border-[#161615] rounded-lg text-xs space-y-2">
+        <div className="flex items-center justify-between font-mono">
+          <span className="text-[#4A4945]">Nomor Proposal:</span>
+          <span className="font-bold text-[#161615]">
+            {proposal.nomorProposal || proposal.id}
+          </span>
         </div>
+        <p className="font-bold text-[#161615]">{proposal.judul}</p>
+        {slaInfo && (
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#FEF3C7] border border-[#161615] text-[#78350F] font-mono text-[11px] font-bold">
+            <Clock className="w-3.5 h-3.5" />
+            <span>{slaInfo}</span>
+          </div>
+        )}
+        {returnReason && (
+          <div className="p-2.5 rounded bg-[#FCE4E4] border border-[#161615] text-[#991B1B]">
+            <span className="text-[11px] font-bold uppercase font-mono">
+              Catatan Pengembalian:
+            </span>
+            <p className="mt-0.5 text-[#161615]">{returnReason}</p>
+          </div>
+        )}
       </div>
-    </div>
+
+      <form className="space-y-3.5" onSubmit={handleSubmit}>
+        <div>
+          <label className={NB_LABEL_CLASS}>Ringkasan Perbaikan / Tanggapan Revisi</label>
+          <textarea
+            rows={3}
+            className={NB_INPUT_CLASS}
+            placeholder="Jelaskan perbaikan yang telah dilakukan terhadap catatan revisi..."
+            value={catatanRevisi}
+            onChange={(e) => setCatatanRevisi(e.target.value)}
+          />
+        </div>
+
+        <div>
+          <label className={NB_LABEL_CLASS}>Berkas Dokumen Revisi (.PDF maks 10 MB) *</label>
+          <input
+            accept=".pdf,application/pdf"
+            className="w-full p-2 border-2 border-[#161615] rounded-md bg-white text-xs text-[#4A4945] file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-[1.5px] file:border-[#161615] file:text-xs file:font-bold file:bg-[#FEF3C7] file:text-[#78350F] cursor-pointer"
+            required
+            type="file"
+            onChange={(e) => setFile(e.target.files?.[0] || null)}
+          />
+        </div>
+
+        <div className="pt-3 border-t-2 border-[#161615] flex justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isLoading}
+            className={NB_BTN_SECONDARY}
+          >
+            Batal
+          </button>
+          <button type="submit" disabled={isLoading} className={NB_BTN_PRIMARY}>
+            {isLoading ? 'Mengunggah...' : 'Unggah Berkas Revisi'}
+          </button>
+        </div>
+      </form>
+    </NeoBrutalModal>
   );
 }

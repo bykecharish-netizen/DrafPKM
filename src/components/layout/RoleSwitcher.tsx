@@ -44,12 +44,11 @@ export default function RoleSwitcher({
   if (!hasMultipleRoles) {
     return (
       <div
-        className="inline-flex items-center gap-2 rounded-lg bg-[#FFFFFF] border border-[#C8962E]/45 px-3 py-1.5 text-xs shadow-[0_1px_2px_rgba(11,31,75,0.04)] whitespace-nowrap"
+        className="inline-flex items-center gap-2 rounded-md bg-[#FAF7F0] border border-[#161615] px-2.5 py-1.5 text-xs whitespace-nowrap"
         title={`Peran Aktif: ${formatRoleLabel(activeRole)}`}
       >
-        <span className="w-2 h-2 rounded-full bg-[#C8962E] ring-2 ring-[#C8962E]/20 shrink-0" />
-        <span className="text-slate-500 hidden sm:inline">Peran Aktif:</span>
-        <span className="font-semibold text-[#0B1F4B]">{formatRoleLabel(activeRole)}</span>
+        <span className="w-2 h-2 rounded-xs bg-[#E04F16] shrink-0" />
+        <span className="font-bold text-[#161615]">{formatRoleLabel(activeRole)}</span>
       </div>
     );
   }
@@ -63,15 +62,14 @@ export default function RoleSwitcher({
         aria-expanded={open}
         aria-label="Pilih Peran Aktif"
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex items-center gap-2 rounded-lg bg-[#FFFFFF] hover:bg-[#F4F7FB] border border-[#C8962E]/55 px-3 py-1.5 text-xs transition-all cursor-pointer shadow-[0_1px_2px_rgba(11,31,75,0.05)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5FD6] disabled:opacity-60 whitespace-nowrap"
+        className="inline-flex items-center gap-2 rounded-md bg-[#F3B72B] hover:bg-[#E7AA1E] border-2 border-[#161615] px-3 py-1.5 text-xs shadow-[2px_2px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap"
       >
-        <span className="w-2 h-2 rounded-full bg-[#C8962E] ring-2 ring-[#C8962E]/25 shrink-0" />
-        <span className="text-slate-500 hidden sm:inline">Peran Aktif:</span>
-        <span className="font-semibold text-[#0B1F4B]">
+        <span className="w-2 h-2 rounded-xs bg-[#161615] shrink-0" />
+        <span className="font-bold text-[#161615]">
           {isSwitching ? 'Mengalihkan...' : formatRoleLabel(activeRole)}
         </span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#0B1F4B]/70 transition-transform duration-200 ${
+          className={`w-3.5 h-3.5 text-[#161615] transition-transform duration-150 ${
             open ? 'rotate-180' : ''
           }`}
         />
@@ -81,15 +79,15 @@ export default function RoleSwitcher({
         <div
           role="listbox"
           aria-label="Daftar peran yang tersedia"
-          className="absolute right-0 mt-2 w-64 rounded-xl bg-white border border-[#E2E8F0] shadow-[0_12px_32px_-8px_rgba(11,31,75,0.16)] py-1.5 z-40"
+          className="absolute right-0 mt-2 w-72 rounded-xl bg-white border-2 border-[#161615] shadow-[4px_4px_0px_#161615] overflow-hidden z-40"
         >
-          <div className="px-3.5 py-2 border-b border-[#E2E8F0] flex items-center gap-2">
-            <Shield className="w-3.5 h-3.5 text-[#C8962E] shrink-0" />
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Beralih Konteks Peran
+          <div className="px-3.5 py-2.5 bg-[#FAF7F0] border-b border-[#161615]/20 flex items-center gap-2">
+            <Shield className="w-3.5 h-3.5 text-[#161615] shrink-0" />
+            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#161615]">
+              Beralih Peran
             </span>
           </div>
-          <div className="py-1">
+          <div className="py-1 divide-y divide-[#161615]/10">
             {uniqueRoles.map((r) => {
               const isSelected = r === activeRole;
               return (
@@ -107,22 +105,17 @@ export default function RoleSwitcher({
                   }}
                   className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer disabled:opacity-50 ${
                     isSelected
-                      ? 'bg-[#F4F7FB] text-[#0B1F4B]'
-                      : 'text-slate-700 hover:bg-[#F4F7FB]/70 hover:text-[#0B1F4B]'
+                      ? 'bg-[#F3B72B]/25 text-[#161615]'
+                      : 'text-[#161615] hover:bg-[#FAF7F0]'
                   }`}
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold leading-tight flex items-center gap-1.5">
-                      <span>{formatRoleLabel(r)}</span>
-                      {isSelected && (
-                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#C8962E]" />
-                      )}
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                    <p className="text-xs font-bold leading-tight">{formatRoleLabel(r)}</p>
+                    <p className="text-[11px] text-[#4A4945] mt-0.5 truncate">
                       {getRoleScopeLabel(r)}
                     </p>
                   </div>
-                  {isSelected && <Check className="w-4 h-4 text-[#1D5FD6] shrink-0" />}
+                  {isSelected && <Check className="w-4 h-4 text-[#161615] shrink-0" />}
                 </button>
               );
             })}

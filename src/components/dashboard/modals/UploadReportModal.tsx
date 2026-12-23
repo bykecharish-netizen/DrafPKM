@@ -1,13 +1,21 @@
 'use client';
 
 import React, { useState } from 'react';
-import { AlertCircle, Clock, FileCheck2, X } from 'lucide-react';
+import { Clock, FileCheck2 } from 'lucide-react';
 import {
   formatSlaCountdown,
   getAdminDocLabel,
   type SopProposalItem,
 } from '@/types/proposal';
 import { apiUrl } from '@/lib/utils/basePath';
+import {
+  NB_BTN_PRIMARY,
+  NB_BTN_SECONDARY,
+  NB_LABEL_CLASS,
+  NeoBrutalAlert,
+  NeoBrutalModal,
+  validateClientPdfFile,
+} from '@/components/dashboard/ui/NeoBrutalModal';
 
 interface UploadReportModalProps {
   isOpen: boolean;
@@ -37,13 +45,10 @@ export default function UploadReportModal({
     e.preventDefault();
     setErrorMessage(null);
 
-    if (!file) {
-      setErrorMessage('Berkas laporan akhir format .PDF wajib diunggah.');
-      return;
-    }
-
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      setErrorMessage('Format berkas wajib .PDF yang sah.');
+    // ASVS v5.0.0-5.2.1 & v5.0.0-5.2.2: Pra-validasi ukuran (<=10 MB), ekstensi, MIME, dan magic bytes %PDF-
+    const fileError = await validateClientPdfFile(file);
+    if (fileError || !file) {
+      setErrorMessage(fileError || 'Berkas laporan akhir format .PDF wajib diunggah.');
       return;
     }
 
@@ -75,95 +80,68 @@ export default function UploadReportModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 bg-[#0B1F4B]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+    <NeoBrutalModal
+      isOpen={isOpen && Boolean(proposal)}
+      onClose={onClose}
+      title="Unggah Laporan Akhir Kegiatan"
+      subtitle="Penyerahan laporan akhir ke Staf Data PPM untuk pengarsipan"
+      icon={<FileCheck2 className="w-4 h-4" />}
+      maxWidthClass="max-w-lg"
     >
-      <div className="bg-white rounded-xl max-w-lg w-full border border-[#E2E8F0] shadow-2xl my-8 overflow-hidden">
-        <div className="h-[2px] w-full bg-gradient-to-r from-[#0B1F4B] to-[#0F766E]" />
-        <div className="p-6">
-          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-            <div className="flex items-center gap-2">
-              <FileCheck2 className="w-5 h-5 text-[#0F766E]" />
-              <h3 className="text-base font-bold text-[#0B1F4B]">
-                Unggah Laporan Akhir Kegiatan
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 rounded-lg text-slate-400 hover:text-[#0B1F4B] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      {errorMessage && <NeoBrutalAlert tone="error">{errorMessage}</NeoBrutalAlert>}
 
-          {errorMessage && (
-            <div className="mt-3 p-3 bg-[#FFF1F2] border border-[#FECDD3] rounded-lg text-xs text-[#BE123C] flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
+      <div className="p-3.5 bg-[#FAF7F0] border-2 border-[#161615] rounded-lg text-xs space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+          <span className="font-bold text-[#161615]">
+            {proposal.nomorProposal || proposal.id}
+          </span>
+          <span className="font-bold text-[#14532D]">
+            {getAdminDocLabel(proposal.jenisKegiatan)}:{' '}
+            {proposal.nomorDokumenAdministrasi || '-'}
+          </span>
+        </div>
+        <p className="font-bold text-[#161615]">{proposal.judul}</p>
+        <div className="flex flex-wrap gap-2 pt-0.5">
+          {executionSla && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#DCEEE2] border border-[#161615] text-[#14532D] font-mono text-[10px] font-bold">
+              <Clock className="w-3 h-3" />
+              <span>{executionSla}</span>
+            </span>
           )}
-
-          <div className="mt-4 p-3.5 bg-[#F4F7FB] border border-[#E2E8F0] rounded-xl text-xs space-y-1.5">
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-[#1D5FD6] font-semibold">
-                {proposal.nomorProposal || proposal.id}
-              </span>
-              <span className="text-[#0F766E] font-semibold">
-                {getAdminDocLabel(proposal.jenisKegiatan)}:{' '}
-                {proposal.nomorDokumenAdministrasi || '-'}
-              </span>
-            </div>
-            <p className="font-semibold text-[#0B1F4B]">{proposal.judul}</p>
-            <div className="flex flex-wrap gap-2 pt-1">
-              {executionSla && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F766E] font-mono text-[10px]">
-                  <Clock className="w-3 h-3" />
-                  <span>{executionSla}</span>
-                </span>
-              )}
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EFF6FF] border border-[#DBEAFE] text-[#1D5FD6] font-mono text-[10px]">
-                Batas serah laporan pasca-selesai: 2 Hari
-              </span>
-            </div>
-          </div>
-
-          <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
-            <div>
-              <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
-                Berkas PDF Laporan Akhir (.PDF maks 10 MB) *
-              </label>
-              <input
-                accept=".pdf,application/pdf"
-                className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#ECFDF5] file:text-[#0F766E]"
-                required
-                type="file"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
-              />
-            </div>
-
-            <div className="pt-2 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={isLoading}
-                className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="px-4 py-2 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {isLoading ? 'Mengunggah...' : 'Serahkan Laporan Akhir'}
-              </button>
-            </div>
-          </form>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#E0F2FE] border border-[#161615] text-[#0C4A6E] font-mono text-[10px] font-bold">
+            Batas serah laporan pasca-selesai: 2 Hari
+          </span>
         </div>
       </div>
-    </div>
+
+      <form className="space-y-4" onSubmit={handleSubmit}>
+        <div>
+          <label className={NB_LABEL_CLASS}>
+            Berkas PDF Laporan Akhir (.PDF maks 10 MB) *
+          </label>
+          <input
+            accept=".pdf,application/pdf"
+            className="w-full p-2 border-2 border-[#161615] rounded-md bg-white text-xs text-[#4A4945] file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-[1.5px] file:border-[#161615] file:text-xs file:font-bold file:bg-[#DCEEE2] file:text-[#14532D] cursor-pointer"
+            required
+            type="file"
+            onChange={(e) => setFile(e.target.files?.[0] || null)}
+          />
+        </div>
+
+        <div className="pt-3 border-t-2 border-[#161615] flex justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isLoading}
+            className={NB_BTN_SECONDARY}
+          >
+            Batal
+          </button>
+          <button type="submit" disabled={isLoading} className={NB_BTN_PRIMARY}>
+            {isLoading ? 'Mengunggah...' : 'Serahkan Laporan Akhir'}
+          </button>
+        </div>
+      </form>
+    </NeoBrutalModal>
   );
 }

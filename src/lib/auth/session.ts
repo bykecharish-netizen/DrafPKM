@@ -1,13 +1,29 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
+import type { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
 import type { Role, Session, User, UserRole } from '@prisma/client';
 
+/**
+ * Nama cookie sesi sesuai OWASP ASVS v5.0.0-3.3.1 & 7.2.3:
+ * - Production (`NODE_ENV === 'production'`): `__Host-session` (Secure, HttpOnly, Path=/, tanpa Domain)
+ * - Development / Localhost (`http://`): `pkm_session` (HttpOnly, Path=/, Secure=false)
+ * Nama cookie lama (`__Secure-session_token`, `session_token`) tetap dikenali saat ekstraksi & dibersihkan saat logout.
+ */
+export const PROD_SESSION_COOKIE_NAME = '__Host-session';
+export const DEV_SESSION_COOKIE_NAME = 'pkm_session';
 export const SESSION_COOKIE_NAME = 'session_token';
 export const SECURE_SESSION_COOKIE_NAME = '__Secure-session_token';
 
+export const ALL_SESSION_COOKIE_NAMES = [
+  PROD_SESSION_COOKIE_NAME,
+  DEV_SESSION_COOKIE_NAME,
+  SECURE_SESSION_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+] as const;
+
 /**
- * Batas waktu diam (idleTimeout) dan batas mutlak sesi (absoluteTimeout) sesuai OWASP ASVS V3.
+ * Batas waktu diam (idleTimeout) dan batas mutlak sesi (absoluteTimeout) sesuai OWASP ASVS V7.
  */
 export const IDLE_TIMEOUT_MINUTES = 30;
 export const IDLE_TIMEOUT_MS = IDLE_TIMEOUT_MINUTES * 60 * 1000;
@@ -16,12 +32,13 @@ export const ABSOLUTE_TIMEOUT_MS = ABSOLUTE_TIMEOUT_HOURS * 60 * 60 * 1000;
 
 export function getSessionCookieName(): string {
   return process.env.NODE_ENV === 'production'
-    ? SECURE_SESSION_COOKIE_NAME
-    : SESSION_COOKIE_NAME;
+    ? PROD_SESSION_COOKIE_NAME
+    : DEV_SESSION_COOKIE_NAME;
 }
 
 /**
- * Konfigurasi standar cookie sesi aman OWASP ASVS V3.
+ * Konfigurasi standar cookie sesi aman OWASP ASVS v5.0.0-3.3.1 & 7.2.3.
+ * Tidak menetapkan properti `domain` agar sepenuhnya patuh pada aturan prefiks `__Host-`.
  */
 export function getSessionCookieOptions(maxAgeSeconds = IDLE_TIMEOUT_MINUTES * 60) {
   return {
@@ -35,7 +52,46 @@ export function getSessionCookieOptions(maxAgeSeconds = IDLE_TIMEOUT_MINUTES * 6
 }
 
 /**
- * Mengekstrak token sesi HANYA dari header Cookie request (dilarang dari URL/query string).
+ * Menghapus seluruh varian cookie sesi (baru & legacy) pada NextResponse saat logout atau sesi tidak valid.
+ */
+export function clearSessionCookiesOnResponse(response: NextResponse): void {
+  const isProd = process.env.NODE_ENV === 'production';
+  response.cookies.set(PROD_SESSION_COOKIE_NAME, '', {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+    expires: new Date(0),
+  });
+  response.cookies.set(DEV_SESSION_COOKIE_NAME, '', {
+    httpOnly: true,
+    secure: false,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+    expires: new Date(0),
+  });
+  response.cookies.set(SECURE_SESSION_COOKIE_NAME, '', {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+    expires: new Date(0),
+  });
+  response.cookies.set(SESSION_COOKIE_NAME, '', {
+    httpOnly: true,
+    secure: false,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+    expires: new Date(0),
+  });
+}
+
+/**
+ * Mengekstrak token sesi HANYA dari header Cookie request (dilarang dari URL/query string — ASVS 14.2.1).
  */
 export function extractSessionTokenFromRequest(
   request?: { headers?: { get(name: string): string | null } } | null
@@ -43,11 +99,13 @@ export function extractSessionTokenFromRequest(
   const cookieHeader = request?.headers?.get('cookie');
   if (!cookieHeader) return undefined;
 
-  const secureMatch = cookieHeader.match(/(?:^|;\s*)__Secure-session_token=([^;]+)/);
-  if (secureMatch) return secureMatch[1];
-
-  const stdMatch = cookieHeader.match(/(?:^|;\s*)session_token=([^;]+)/);
-  if (stdMatch) return stdMatch[1];
+  for (const name of ALL_SESSION_COOKIE_NAMES) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]+)`));
+    if (match && match[1]) {
+      return match[1];
+    }
+  }
 
   return undefined;
 }
@@ -59,7 +117,28 @@ export type SessionWithUser = Session & {
 };
 
 /**
- * Hashing SHA-256 satu arah sebelum token disimpan ke tabel sessions.
+ * ASVS v5.0.0-7.2.2 & 7.2.3:
+ * Membangkitkan token referensi dinamis 256-bit menggunakan CSPRNG (`crypto.randomBytes(32).toString('base64url')`).
+ * Menghasilkan 43 karakter base64url (256-bit entropi >= syarat minimum 128-bit).
+ */
+export function generateSessionToken(): string {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+/**
+ * Memvalidasi format token sesi:
+ * - Format baru: 43 karakter base64url (256-bit CSPRNG)
+ * - Format legacy: 64 karakter hex (256-bit CSPRNG) untuk kompatibilitas sesi berjalan
+ */
+export function isValidSessionTokenFormat(rawToken: string): boolean {
+  if (!rawToken || typeof rawToken !== 'string') {
+    return false;
+  }
+  return /^[A-Za-z0-9_-]{43}$/.test(rawToken) || /^[a-f0-9]{64}$/i.test(rawToken);
+}
+
+/**
+ * Hashing SHA-256 satu arah sebelum token disimpan ke tabel sessions (ASVS v5.0.0-7.2.3).
  */
 export function hashSessionToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -71,7 +150,7 @@ export interface SessionCreationContext {
 }
 
 /**
- * Menerbitkan sesi baru dengan CSPRNG 256-bit (crypto.randomBytes(32))
+ * Menerbitkan sesi baru dengan CSPRNG 256-bit base64url
  * serta batas idleTimeout & absoluteTimeout.
  */
 export async function createSession(
@@ -79,7 +158,7 @@ export async function createSession(
   activeRole: Role,
   context?: SessionCreationContext
 ): Promise<{ token: string; session: Session }> {
-  const token = crypto.randomBytes(32).toString('hex');
+  const token = generateSessionToken();
   const tokenHash = hashSessionToken(token);
 
   const now = new Date();
@@ -126,7 +205,8 @@ export async function createSession(
 }
 
 /**
- * Meregenerasi ID sesi & token sesi saat pergantian peran sensitif (ASVS V3 Session Fixation Protection).
+ * ASVS v5.0.0-7.2.4:
+ * Meregenerasi ID sesi & token sesi saat login ulang, ganti peran, atau ganti kata sandi.
  * Sesi lama dihapus secara atomik bersamaan dengan penerbitan sesi baru.
  */
 export async function regenerateSession(
@@ -135,7 +215,7 @@ export async function regenerateSession(
   newActiveRole: Role,
   context?: SessionCreationContext
 ): Promise<{ token: string; session: Session }> {
-  const token = crypto.randomBytes(32).toString('hex');
+  const token = generateSessionToken();
   const tokenHash = hashSessionToken(token);
 
   const now = new Date();
@@ -170,13 +250,13 @@ export async function regenerateSession(
 }
 
 /**
- * Memvalidasi token sesi terhadap database:
- * 1. Format token wajib heksadesimal 64 karakter (256-bit).
- * 2. Memeriksa status akun aktif, terverifikasi, dan peran aktif masih isActive di UserRole.
+ * Memvalidasi token sesi terhadap database (ASVS v5.0.0-7.2.1, 7.4.1, 7.4.2):
+ * 1. Format token wajib 256-bit base64url (atau hex legacy).
+ * 2. Memeriksa status akun aktif, terverifikasi, ketersediaan tidak NONAKTIF, dan peran aktif masih isActive.
  * 3. Menegakkan idleTimeout (30 menit) dan absoluteTimeout (8 jam) di server.
  */
 export async function validateSession(rawToken: string): Promise<SessionWithUser | null> {
-  if (!rawToken || typeof rawToken !== 'string' || !/^[a-f0-9]{64}$/i.test(rawToken)) {
+  if (!isValidSessionTokenFormat(rawToken)) {
     return null;
   }
 
@@ -214,8 +294,9 @@ export async function validateSession(rawToken: string): Promise<SessionWithUser
     (r) => r.role === session.activeRole && r.isActive
   );
   const isVerified = session.user.verificationStatus === 'VERIFIED';
+  const isAvailable = session.user.availabilityStatus !== 'NONAKTIF';
 
-  if (!session.user.isActive || !isVerified || !hasActiveRole) {
+  if (!session.user.isActive || !isVerified || !isAvailable || !hasActiveRole) {
     await prisma.session
       .delete({
         where: { id: session.id },
@@ -264,7 +345,7 @@ export async function validateSession(rawToken: string): Promise<SessionWithUser
 }
 
 /**
- * Menghapus rekaman sesi di database saat logout.
+ * Menghapus rekaman sesi di database saat logout atau regenerasi (ASVS v5.0.0-7.4.1).
  */
 export async function destroySession(rawToken: string): Promise<void> {
   if (!rawToken || typeof rawToken !== 'string') return;
@@ -277,13 +358,20 @@ export async function destroySession(rawToken: string): Promise<void> {
 }
 
 /**
- * Memutus seluruh sesi aktif milik suatu pengguna secara instan.
+ * Memutus seluruh sesi aktif milik suatu pengguna secara instan (ASVS v5.0.0-7.4.2).
+ * Opsional: pertahankan satu sesi tertentu (`exceptSessionId`) saat pengguna mengganti kata sandi sendiri.
  */
-export async function invalidateUserSessions(userId: string): Promise<number> {
+export async function invalidateUserSessions(
+  userId: string,
+  exceptSessionId?: string
+): Promise<number> {
   if (!userId) return 0;
   try {
     const res = await prisma.session.deleteMany({
-      where: { userId },
+      where: {
+        userId,
+        ...(exceptSessionId ? { id: { not: exceptSessionId } } : {}),
+      },
     });
     return res.count;
   } catch {
@@ -303,13 +391,23 @@ export async function setSessionCookie(token: string): Promise<void> {
 export async function clearSessionCookie(): Promise<void> {
   try {
     const cookieStore = await cookies();
-    cookieStore.set(getSessionCookieName(), '', getSessionCookieOptions(0));
-    if (getSessionCookieName() !== SESSION_COOKIE_NAME) {
-      cookieStore.set(SESSION_COOKIE_NAME, '', {
-        ...getSessionCookieOptions(0),
-        secure: false,
-      });
-    }
+    const isProd = process.env.NODE_ENV === 'production';
+    cookieStore.set(PROD_SESSION_COOKIE_NAME, '', {
+      ...getSessionCookieOptions(0),
+      secure: isProd,
+    });
+    cookieStore.set(DEV_SESSION_COOKIE_NAME, '', {
+      ...getSessionCookieOptions(0),
+      secure: false,
+    });
+    cookieStore.set(SECURE_SESSION_COOKIE_NAME, '', {
+      ...getSessionCookieOptions(0),
+      secure: isProd,
+    });
+    cookieStore.set(SESSION_COOKIE_NAME, '', {
+      ...getSessionCookieOptions(0),
+      secure: false,
+    });
   } catch {
     // Abaikan jika dipanggil di luar request context
   }
@@ -323,9 +421,13 @@ export async function getCurrentSession(
   if (!token) {
     try {
       const cookieStore = await cookies();
-      token =
-        cookieStore.get(SECURE_SESSION_COOKIE_NAME)?.value ||
-        cookieStore.get(SESSION_COOKIE_NAME)?.value;
+      for (const name of ALL_SESSION_COOKIE_NAMES) {
+        const val = cookieStore.get(name)?.value;
+        if (val) {
+          token = val;
+          break;
+        }
+      }
     } catch {
       // Abaikan jika dipanggil di luar request context
     }

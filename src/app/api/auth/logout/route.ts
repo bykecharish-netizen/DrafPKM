@@ -1,26 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import {
-  SESSION_COOKIE_NAME,
-  SECURE_SESSION_COOKIE_NAME,
-  destroySession,
+  ALL_SESSION_COOKIE_NAMES,
   clearSessionCookie,
+  clearSessionCookiesOnResponse,
+  destroySession,
   extractSessionTokenFromRequest,
-  getSessionCookieName,
-  getSessionCookieOptions,
   validateSession,
 } from '@/lib/auth/session';
 import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 
+/**
+ * POST /api/auth/logout
+ * OWASP ASVS v5.0.0-7.4.1 & 14.3.1:
+ * Menghapus rekaman sesi di PostgreSQL sehingga replay token lama langsung ditolak 401,
+ * serta menghapus seluruh varian cookie sesi dan storage klien.
+ */
 export async function POST(request: NextRequest) {
   const clientIp = extractClientIp(request);
   let sessionToken: string | undefined;
 
   try {
     const cookieStore = await cookies();
-    sessionToken =
-      cookieStore.get(SECURE_SESSION_COOKIE_NAME)?.value ||
-      cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    for (const name of ALL_SESSION_COOKIE_NAMES) {
+      const val = cookieStore.get(name)?.value;
+      if (val) {
+        sessionToken = val;
+        break;
+      }
+    }
   } catch {
     // Dipanggil di luar request context
   }
@@ -58,15 +66,9 @@ export async function POST(request: NextRequest) {
     { status: 200 }
   );
 
-  response.cookies.set(getSessionCookieName(), '', getSessionCookieOptions(0));
-  if (getSessionCookieName() !== SESSION_COOKIE_NAME) {
-    response.cookies.set(SESSION_COOKIE_NAME, '', {
-      ...getSessionCookieOptions(0),
-      secure: false,
-    });
-  }
-
+  clearSessionCookiesOnResponse(response);
   response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  response.headers.set('Clear-Site-Data', '"storage"');
 
   return response;
 }

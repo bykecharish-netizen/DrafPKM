@@ -3,21 +3,27 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
-  AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
   Eye,
   EyeOff,
-  ShieldCheck,
-  UserPlus,
 } from 'lucide-react';
 import { apiUrl, withBasePath } from '@/lib/utils/basePath';
 
-const inputBaseClass =
-  'w-full h-11 px-3.5 text-[13.5px] rounded-xl border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:border-[#0284C7] focus:ring-4 focus:ring-sky-500/10 focus:outline-none transition-all';
+export interface RegisterFormProps {
+  embedded?: boolean;
+  onSwitchToLogin?: (registeredNip?: string) => void;
+}
 
-export default function RegisterForm() {
+const INPUT_CLASS =
+  'w-full h-11 px-3.5 text-sm bg-white text-[#161615] placeholder:text-[#4A4945]/60 border-2 border-[#161615] rounded-md transition-shadow focus:outline-none focus:bg-[#FFFDF7] focus:shadow-[3px_3px_0px_#161615] disabled:opacity-60 disabled:cursor-not-allowed';
+
+export default function RegisterForm({
+  embedded = false,
+  onSwitchToLogin,
+}: RegisterFormProps) {
   const [nip, setNip] = useState('');
   const [email, setEmail] = useState('');
   const [noHp, setNoHp] = useState('');
@@ -29,8 +35,10 @@ export default function RegisterForm() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const hasMinLength = password.length >= 12;
+  const hasMinLength = password.length >= 8;
+  const hasRecommendedLength = password.length >= 15;
   const hasMaxLength = password.length <= 128;
+  const isLengthValid = hasMinLength && hasMaxLength;
   const passwordsMatch = confirmPassword.length > 0 && password === confirmPassword;
   const passwordsMismatch = confirmPassword.length > 0 && password !== confirmPassword;
 
@@ -44,8 +52,8 @@ export default function RegisterForm() {
       return;
     }
 
-    if (password.length < 12) {
-      setErrorMessage('Kata sandi minimal harus 12 karakter.');
+    if (password.length < 8) {
+      setErrorMessage('Kata sandi minimal harus 8 karakter (disarankan 15+ karakter).');
       return;
     }
 
@@ -62,6 +70,7 @@ export default function RegisterForm() {
     setIsLoading(true);
 
     try {
+      const cleanNip = nip.trim();
       const res = await fetch(apiUrl('/api/auth/register'), {
         method: 'POST',
         credentials: 'same-origin',
@@ -70,7 +79,7 @@ export default function RegisterForm() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          nip: nip.trim(),
+          nip: cleanNip,
           email: email.trim(),
           noHp: noHp.trim() || undefined,
           password,
@@ -83,12 +92,17 @@ export default function RegisterForm() {
         throw new Error(data.error || 'Gagal melakukan registrasi');
       }
 
-      setSuccessMessage(data.message || 'Registrasi akun berhasil!');
+      // ASVS v5.0.0-14.3.1: Bersihkan kata sandi plaintext dari state klien setelah aktivasi berhasil
+      setPassword('');
+      setConfirmPassword('');
+      setSuccessMessage(data.message || 'Aktivasi akun berhasil!');
       setTimeout(() => {
-        if (typeof window !== 'undefined') {
+        if (onSwitchToLogin) {
+          onSwitchToLogin(cleanNip);
+        } else if (typeof window !== 'undefined') {
           window.location.assign(withBasePath('/login'));
         }
-      }, 2000);
+      }, 1500);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Terjadi kesalahan sistem';
       setErrorMessage(message);
@@ -97,246 +111,265 @@ export default function RegisterForm() {
     }
   };
 
-  return (
-    <div className="min-h-screen flex flex-col justify-between font-sans text-slate-800 antialiased selection:bg-sky-100 selection:text-sky-900 relative overflow-x-hidden">
-      <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none select-none bg-[#071933]">
-        <img
-          src={withBasePath('/images/bg-poltekssn.jpg')}
-          alt="Latar Belakang Poltek SSN"
-          className="w-full h-full object-cover object-right"
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#061E45]/85 via-slate-900/40 to-transparent pointer-events-none" />
-        <div className="absolute inset-0 bg-slate-950/10 pointer-events-none" />
-      </div>
+  const formContent = (
+    <div className="space-y-4">
+      {!embedded && (
+        <div className="space-y-1">
+          <h1 className="text-xl font-extrabold text-[#161615] tracking-tight">Aktivasi Akun</h1>
+        </div>
+      )}
 
-      {/* Top Navigation */}
-      <header className="absolute top-6 left-6 right-6 z-20 flex justify-between items-center pointer-events-auto">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 whitespace-nowrap px-4 py-2 rounded-full bg-[#061E45]/80 backdrop-blur-md border border-white/25 text-white text-xs font-medium hover:bg-[#061E45] transition shadow-md group"
+      <p className="text-xs text-[#4A4945] leading-relaxed">
+        Gunakan NIP dan email institusi Poltek SSN Anda untuk aktivasi akun.
+      </p>
+
+      {successMessage && (
+        <div
+          role="status"
+          className="animate-alert-pop p-3.5 bg-[#DCEEE2] border-2 border-[#161615] rounded-md text-xs text-[#161615] flex items-start gap-2.5 font-medium"
         >
-          <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
-          <span>Kembali ke Beranda</span>
-        </Link>
-      </header>
+          <CheckCircle2 className="w-4 h-4 text-[#161615] shrink-0 mt-0.5" />
+          <span>{successMessage} Mengalihkan ke tab Masuk Akun...</span>
+        </div>
+      )}
 
-      <main className="min-h-screen flex items-center justify-center lg:justify-start lg:pl-14 xl:pl-24 px-4 sm:px-6 py-24 relative z-10">
-        <section className="w-full max-w-[500px] bg-white/97 backdrop-blur-xl border border-white/80 shadow-[0_24px_60px_rgba(6,30,69,0.32)] rounded-2xl overflow-hidden my-auto">
-          <div className="h-[3px] w-full bg-gradient-to-r from-[#061E45] via-[#0284C7] to-[#F59E0B]" />
+      {errorMessage && (
+        <div
+          role="alert"
+          className="animate-alert-pop p-3.5 bg-[#FCE4E4] border-2 border-[#161615] rounded-md text-xs text-[#991B1B] flex items-start gap-2.5 font-medium"
+        >
+          <AlertTriangle className="w-4 h-4 text-[#991B1B] shrink-0 mt-0.5" />
+          <span className="leading-relaxed">{errorMessage}</span>
+        </div>
+      )}
 
-          <div className="p-6 sm:p-8">
-            <div className="flex items-center gap-3.5 pb-5 border-b border-slate-100">
-              <img
-                src={withBasePath('/images/logo-poltekssn.png')}
-                alt="Logo Resmi Poltek SSN"
-                className="w-11 h-11 object-contain shrink-0"
+      <form className="space-y-3.5" onSubmit={handleSubmit}>
+        <div className="space-y-1.5">
+          <label
+            htmlFor="reg-nip"
+            className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#161615]"
+          >
+            NIP PEGAWAI / DOSEN <span className="text-[#E04F16]">*</span>
+          </label>
+          <input
+            id="reg-nip"
+            type="text"
+            required
+            autoComplete="username"
+            placeholder="Contoh: 199103052018021007"
+            className={`${INPUT_CLASS} font-mono`}
+            value={nip}
+            onChange={(e) => setNip(e.target.value)}
+            disabled={isLoading}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="reg-email"
+              className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#161615]"
+            >
+              EMAIL INSTITUSI <span className="text-[#E04F16]">*</span>
+            </label>
+            <input
+              id="reg-email"
+              type="email"
+              required
+              autoComplete="email"
+              placeholder="nama@poltekssn.ac.id"
+              className={INPUT_CLASS}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={isLoading}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="reg-hp"
+              className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#161615]"
+            >
+              NO. HP <span className="font-normal text-[#4A4945]">(OPSIONAL)</span>
+            </label>
+            <input
+              id="reg-hp"
+              type="tel"
+              autoComplete="tel"
+              placeholder="081234567890"
+              className={`${INPUT_CLASS} font-mono`}
+              value={noHp}
+              onChange={(e) => setNoHp(e.target.value)}
+              disabled={isLoading}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="reg-password"
+              className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#161615]"
+            >
+              KATA SANDI <span className="text-[#E04F16]">*</span>
+            </label>
+            <div className="relative">
+              <input
+                id="reg-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="new-password"
+                placeholder="Min. 8 karakter (disarankan 15+)"
+                className={`${INPUT_CLASS} pr-10`}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={isLoading}
               />
-              <div className="min-w-0">
-                <h1 className="text-xl font-bold text-[#0F172A] tracking-tight leading-tight">
-                  Aktivasi Akun Dosen
-                </h1>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  SIM-PPM Politeknik Siber dan Sandi Negara
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded text-[#4A4945] hover:text-[#161615] hover:bg-[#F6F3EB] cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
+          </div>
 
-            <div className="mt-5 px-3.5 py-2.5 rounded-xl bg-sky-50/70 border border-sky-200/70 flex items-start gap-2.5 text-xs text-slate-600">
-              <ShieldCheck className="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" />
-              <p className="leading-relaxed">
-                NIP dan email dinas diverifikasi terhadap <strong>Master Pegawai</strong> aktif.
-                Peran awal <strong>Pemohon</strong> ditetapkan otomatis oleh server.
+          <div className="space-y-1.5">
+            <label
+              htmlFor="reg-confirm-password"
+              className="block font-mono text-[11px] font-bold uppercase tracking-wider text-[#161615]"
+            >
+              KONFIRMASI SANDI <span className="text-[#E04F16]">*</span>
+            </label>
+            <input
+              id="reg-confirm-password"
+              type={showPassword ? 'text' : 'password'}
+              required
+              autoComplete="new-password"
+              placeholder="Ulangi kata sandi"
+              className={`${INPUT_CLASS} ${passwordsMismatch ? 'bg-[#FCE4E4]' : ''}`}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              disabled={isLoading}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#161615] font-mono transition-colors duration-200 ${
+              isLengthValid ? 'bg-[#DCEEE2] text-[#161615] font-semibold' : 'bg-[#F6F3EB] text-[#4A4945]'
+            }`}
+          >
+            <Check className="w-3 h-3" />
+            <span>
+              {hasRecommendedLength
+                ? '15+ karakter (sangat kuat)'
+                : 'Min. 8 karakter (disarankan 15+)'}
+            </span>
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#161615] font-mono transition-colors duration-200 ${
+              passwordsMatch
+                ? 'bg-[#DCEEE2] text-[#161615] font-semibold'
+                : passwordsMismatch
+                ? 'bg-[#FCE4E4] text-[#991B1B] font-semibold'
+                : 'bg-[#F6F3EB] text-[#4A4945]'
+            }`}
+          >
+            <Check className="w-3 h-3" />
+            <span>{passwordsMismatch ? 'Sandi tidak cocok' : 'Konfirmasi cocok'}</span>
+          </span>
+        </div>
+
+        <button
+          type="submit"
+          disabled={isLoading}
+          className="group w-full h-12 mt-1 px-4 bg-[#E04F16] hover:bg-[#C94310] text-white font-bold text-sm tracking-tight border-2 border-[#161615] rounded-md shadow-[4px_4px_0px_#161615] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none disabled:translate-x-0 disabled:translate-y-0 inline-flex items-center justify-center gap-2"
+        >
+          <span>{isLoading ? 'MEMVERIFIKASI & MENGAKTIFKAN...' : 'AKTIFKAN AKUN'}</span>
+          {!isLoading && (
+            <span
+              aria-hidden="true"
+              className="inline-block transition-transform duration-200 group-hover:translate-x-1"
+            >
+              →
+            </span>
+          )}
+        </button>
+      </form>
+
+      <div className="p-3 bg-[#F6F3EB] border-[1.5px] border-[#161615] rounded-md text-xs text-[#4A4945] flex flex-wrap items-center justify-between gap-2">
+        <span>Sudah memiliki akun aktif?</span>
+        {onSwitchToLogin ? (
+          <button
+            type="button"
+            onClick={() => onSwitchToLogin()}
+            className="font-bold text-[#161615] underline decoration-2 underline-offset-2 hover:text-[#E04F16] cursor-pointer"
+          >
+            Masuk Akun
+          </button>
+        ) : (
+          <Link
+            href="/login"
+            className="font-bold text-[#161615] underline decoration-2 underline-offset-2 hover:text-[#E04F16]"
+          >
+            Masuk Akun
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+
+  if (embedded) {
+    return formContent;
+  }
+
+  return (
+    <div className="min-h-screen ledger-dot-bg text-[#161615] font-sans antialiased">
+      <main className="max-w-lg mx-auto px-5 py-10 min-h-screen flex flex-col justify-center space-y-5">
+        <div className="animate-gateway-reveal">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 px-3 py-1.5 bg-white border-2 border-[#161615] rounded-md shadow-[2px_2px_0px_#161615] text-xs font-bold text-[#161615] hover:bg-[#F3B72B] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Kembali ke Beranda</span>
+          </Link>
+        </div>
+
+        <section className="animate-gateway-delay-1 bg-white border-2 border-[#161615] rounded-xl p-6 sm:p-8 shadow-[6px_6px_0px_#161615] space-y-5">
+          <div className="flex items-center gap-3 pb-4 border-b-2 border-[#161615]">
+            <img
+              src={withBasePath('/images/logo-poltekssn.png')}
+              alt="Logo Resmi Poltek SSN"
+              className="w-11 h-11 object-contain shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-[#161615] leading-tight tracking-tight">
+                SIM-PKM POLTEK SSN
+              </p>
+              <p className="text-xs font-medium text-[#4A4945] mt-0.5">
+                Pusat Penelitian &amp; Pengabdian Masyarakat
               </p>
             </div>
-
-            {successMessage && (
-              <div
-                role="status"
-                className="mt-4 p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-start gap-2.5"
-              >
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>{successMessage} Mengalihkan ke halaman masuk...</span>
-              </div>
-            )}
-
-            {errorMessage && (
-              <div
-                role="alert"
-                className="mt-4 p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2.5"
-              >
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <span className="leading-relaxed">{errorMessage}</span>
-              </div>
-            )}
-
-            <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
-              <div className="space-y-1.5">
-                <label htmlFor="reg-nip" className="block text-xs font-medium text-slate-600">
-                  NIP Pegawai / Dosen <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  id="reg-nip"
-                  type="text"
-                  required
-                  autoComplete="username"
-                  placeholder="Contoh: 199103052018021007"
-                  className={`${inputBaseClass} font-mono`}
-                  value={nip}
-                  onChange={(e) => setNip(e.target.value)}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="space-y-1.5">
-                  <label htmlFor="reg-email" className="block text-xs font-medium text-slate-600">
-                    Email Dinas <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    id="reg-email"
-                    type="email"
-                    required
-                    autoComplete="email"
-                    placeholder="nama@poltekssn.ac.id"
-                    className={inputBaseClass}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="reg-hp" className="block text-xs font-medium text-slate-600">
-                    No. WhatsApp <span className="text-slate-400 font-normal">(Opsional)</span>
-                  </label>
-                  <input
-                    id="reg-hp"
-                    type="tel"
-                    autoComplete="tel"
-                    placeholder="081234567890"
-                    className={`${inputBaseClass} font-mono`}
-                    value={noHp}
-                    onChange={(e) => setNoHp(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="pt-1 space-y-2">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="reg-password"
-                      className="block text-xs font-medium text-slate-600"
-                    >
-                      Kata Sandi <span className="text-rose-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="reg-password"
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        autoComplete="new-password"
-                        placeholder="Minimal 12 karakter"
-                        className={`${inputBaseClass} pr-10`}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="reg-confirm-password"
-                      className="block text-xs font-medium text-slate-600"
-                    >
-                      Konfirmasi Sandi <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      id="reg-confirm-password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      autoComplete="new-password"
-                      placeholder="Ulangi kata sandi"
-                      className={`${inputBaseClass} ${
-                        passwordsMismatch
-                          ? 'border-rose-300 focus:border-rose-500 focus:ring-rose-500/10'
-                          : ''
-                      }`}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] pt-0.5">
-                  <span
-                    className={`inline-flex items-center gap-1 ${
-                      hasMinLength && hasMaxLength
-                        ? 'text-emerald-600 font-medium'
-                        : 'text-slate-400'
-                    }`}
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>12–128 karakter (mendukung spasi &amp; Unicode)</span>
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 ${
-                      passwordsMatch
-                        ? 'text-emerald-600 font-medium'
-                        : passwordsMismatch
-                        ? 'text-rose-600 font-medium'
-                        : 'text-slate-400'
-                    }`}
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>
-                      {passwordsMismatch ? 'Konfirmasi belum sesuai' : 'Konfirmasi sesuai'}
-                    </span>
-                  </span>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full h-11 px-4 bg-[#0F172A] hover:bg-[#0284C7] text-white font-semibold text-sm rounded-xl shadow-sm transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                >
-                  {isLoading ? (
-                    <>
-                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      <span>Memverifikasi &amp; Mendaftarkan...</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-4 h-4" />
-                      <span>Aktivasi Akun</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            <footer className="border-t border-slate-100 pt-5 mt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-              <div>
-                Sudah memiliki akun?{' '}
-                <Link href="/login" className="text-[#0284C7] font-semibold hover:underline">
-                  Masuk ke Portal
-                </Link>
-              </div>
-              <span className="text-[11px] text-slate-400">Unit PPM • SOP 28/PS/09/2026</span>
-            </footer>
           </div>
+
+          <div className="grid grid-cols-2 gap-2 p-1 bg-[#F6F3EB] border-2 border-[#161615] rounded-lg">
+            <Link
+              href="/login"
+              className="py-2 text-center text-xs font-semibold text-[#4A4945] hover:text-[#161615] rounded-md"
+            >
+              MASUK AKUN
+            </Link>
+            <span className="py-2 text-center text-xs font-bold bg-[#F3B72B] text-[#161615] border-2 border-[#161615] rounded-md shadow-[2px_2px_0px_#161615]">
+              AKTIVASI AKUN
+            </span>
+          </div>
+
+          {formContent}
         </section>
       </main>
     </div>

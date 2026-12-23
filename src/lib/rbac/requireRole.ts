@@ -7,6 +7,7 @@ import {
   SessionWithUser,
 } from '@/lib/auth/session';
 import { verifyPassword } from '@/lib/auth/password';
+import { isPasswordChangeRequired } from '@/lib/auth/activation';
 import { extractClientIp, logAuditEvent } from '@/lib/security/audit';
 
 export const ALL_SOP_ROLES: Role[] = [
@@ -106,6 +107,22 @@ export async function requireRole(
       clientIp,
       response: NextResponse.json(
         { error: 'Akses ditolak: integritas atau status aktif peran tidak valid' },
+        { status: 403, headers: NO_CACHE_HEADERS }
+      ),
+    };
+  }
+
+  // 2.5 ASVS v5.0.0-6.4.1: Paksa penggantian kata sandi awal sebelum akses fitur operasional PKM
+  const mustChangePassword = await isPasswordChangeRequired(session.user.id);
+  if (mustChangePassword) {
+    return {
+      authorized: false,
+      clientIp,
+      response: NextResponse.json(
+        {
+          error: 'Anda wajib mengganti kata sandi awal sebelum mengakses fitur SIM-PKM.',
+          code: 'PASSWORD_CHANGE_REQUIRED',
+        },
         { status: 403, headers: NO_CACHE_HEADERS }
       ),
     };

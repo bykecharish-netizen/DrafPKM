@@ -101,24 +101,61 @@ export function sanitizeAuditMetadata(
   return cleanMetadataValue(metadata) as Prisma.InputJsonValue;
 }
 
+const IPV4_REGEX =
+  /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const IPV6_REGEX = /^[0-9a-fA-F:]{2,45}$/;
+
+function normalizeIpCandidate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = sanitizeLogInput(raw)
+    .replace(/^\[|\]$/g, '')
+    .replace(/^::ffff:/i, '')
+    .trim();
+  if (!cleaned) return null;
+  if (IPV4_REGEX.test(cleaned) || (cleaned.includes(':') && IPV6_REGEX.test(cleaned))) {
+    return cleaned.slice(0, 64);
+  }
+  return null;
+}
+
 /**
- * Mengambil alamat IP klien secara aman dari request headers.
+ * Mengambil alamat IP klien secara aman di balik reverse proxy/CDN (ASVS v5.0.0-6.1.1 & 6.3.1):
+ * - Di lingkungan produksi/Vercel: memprioritaskan header proxy platform tepercaya
+ *   (`x-vercel-forwarded-for`, `cf-connecting-ip`, `x-real-ip`) dan mengambil entri
+ *   PALING KANAN pada `x-forwarded-for` agar klien tidak dapat memalsukan IP lewat spoofing header kiri.
+ * - Di lingkungan lokal/pengujian: mendukung `x-forwarded-for` untuk simulasi multi-IP.
  */
 export function extractClientIp(headersOrRequest: Headers | Request): string {
   const headers =
     headersOrRequest instanceof Request ? headersOrRequest.headers : headersOrRequest;
 
-  const forwardedFor = headers.get('x-forwarded-for');
-  if (forwardedFor) {
-    const firstIp = sanitizeLogInput(forwardedFor.split(',')[0]);
-    if (firstIp) return firstIp.slice(0, 64);
+  const isTrustedProxyEnv =
+    process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
+
+  // 1. Header platform tepercaya (tidak dapat dipalsukan klien di balik Vercel Edge / Cloudflare)
+  const vercelForwarded = headers.get('x-vercel-forwarded-for');
+  if (vercelForwarded) {
+    const parts = vercelForwarded.split(',').map((p) => p.trim()).filter(Boolean);
+    const chosen = normalizeIpCandidate(parts[parts.length - 1] ?? parts[0]);
+    if (chosen) return chosen;
   }
 
-  const realIp = headers.get('x-real-ip');
-  if (realIp) return sanitizeLogInput(realIp).slice(0, 64);
+  const cfConnectingIp = normalizeIpCandidate(headers.get('cf-connecting-ip'));
+  if (cfConnectingIp) return cfConnectingIp;
 
-  const cfConnectingIp = headers.get('cf-connecting-ip');
-  if (cfConnectingIp) return sanitizeLogInput(cfConnectingIp).slice(0, 64);
+  const realIp = normalizeIpCandidate(headers.get('x-real-ip'));
+  if (realIp) return realIp;
+
+  // 2. X-Forwarded-For: produksi ambil rightmost (hop proxy tepercaya), lokal ambil leftmost
+  const forwardedFor = headers.get('x-forwarded-for');
+  if (forwardedFor) {
+    const parts = forwardedFor.split(',').map((p) => p.trim()).filter(Boolean);
+    const ordered = isTrustedProxyEnv ? [...parts].reverse() : parts;
+    for (const part of ordered) {
+      const valid = normalizeIpCandidate(part);
+      if (valid) return valid;
+    }
+  }
 
   return '127.0.0.1';
 }

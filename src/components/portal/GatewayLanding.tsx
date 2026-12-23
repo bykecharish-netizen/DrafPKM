@@ -1,211 +1,148 @@
-import React from 'react';
-import Link from 'next/link';
-import { ArrowUpRight, UserPlus } from 'lucide-react';
+'use client';
+
+import React, { useState } from 'react';
+import LoginForm from '@/components/auth/LoginForm';
+import RegisterForm from '@/components/auth/RegisterForm';
 import { withBasePath } from '@/lib/utils/basePath';
 
-const INSTITUTIONAL_PILLARS = [
-  {
-    index: '01 / KEILMUAN',
-    title: 'RIP & RIPKM Poltek SSN',
-  },
-  {
-    index: '02 / TATA KELOLA',
-    title: 'SOP 28/PS/09/2026 & Blind Review',
-  },
-  {
-    index: '03 / OTORISASI',
-    title: '8 Peran Terisolasi (ASVS L1)',
-  },
-] as const;
+type AuthTab = 'login' | 'register';
 
-/**
- * Halaman Gerbang Tanpa Peran (Asymmetric Split-Viewport Authentication Gateway)
- */
 export default function GatewayLanding() {
+  const [activeTab, setActiveTab] = useState<AuthTab>('login');
+  const [tabNonce, setTabNonce] = useState(0);
+  const [prefillNip, setPrefillNip] = useState('');
+
+  const switchTab = (nextTab: AuthTab, nipValue = '') => {
+    setPrefillNip(nipValue);
+    setActiveTab(nextTab);
+    setTabNonce((prev) => prev + 1);
+  };
+
   return (
-    <div className="relative min-h-dvh w-full overflow-x-hidden font-sans antialiased selection:bg-[#0B1628] selection:text-white">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none select-none fixed inset-0 -z-10 overflow-hidden flex flex-col lg:flex-row bg-[#F7F9FC]"
-      >
-        <div
-          className="hidden lg:block lg:w-[55%] h-full bg-[#0B1628]"
-          style={{
-            backgroundImage:
-              'linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px)',
-            backgroundSize: '32px 32px',
-          }}
-        />
-        <div className="w-full lg:w-[45%] h-full bg-[#F7F9FC] lg:border-l lg:border-[#E2E8F0]" />
-      </div>
-
-      <main className="relative z-10 min-h-dvh w-full flex flex-col lg:flex-row">
-        <section
-          aria-labelledby="gateway-hero-title"
-          className="relative w-full lg:w-[55%] lg:min-h-dvh bg-[#0B1628] lg:bg-transparent text-white px-6 py-7 sm:px-10 sm:py-9 lg:p-11 xl:p-16 flex flex-col justify-between shrink-0"
-        >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none select-none absolute inset-0 lg:hidden"
-            style={{
-              backgroundImage:
-                'linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px)',
-              backgroundSize: '32px 32px',
-            }}
-          />
-
-          <header className="relative z-10 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 bg-white/10 border border-white/15 rounded-xl p-1.5 flex items-center justify-center shrink-0">
-                <div className="w-full h-full rounded-md bg-white p-0.5 flex items-center justify-center">
-                  <img
-                    src={withBasePath('/images/logo-poltekssn.png')}
-                    alt="Logo Resmi Politeknik Siber dan Sandi Negara"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
+    <div className="min-h-screen w-full ledger-dot-bg text-[#161615] font-sans antialiased selection:bg-[#F3B72B] selection:text-[#161615]">
+      <main className="max-w-5xl mx-auto px-6 py-10 flex items-center min-h-screen">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-center">
+          {/* Kolom Kiri: Identitas Institusi & Konteks Sistem */}
+          <section aria-labelledby="gateway-hero-title" className="space-y-6">
+            <header className="animate-gateway-reveal flex items-center gap-3.5">
+              <div className="w-12 h-12 bg-white border-2 border-[#161615] rounded-lg p-1 shadow-[3px_3px_0px_#161615] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0px_#161615] transition-all duration-200 flex items-center justify-center shrink-0">
+                <img
+                  src={withBasePath('/images/logo-poltekssn.png')}
+                  alt="Logo Resmi Politeknik Siber dan Sandi Negara"
+                  className="w-11 h-11 object-contain"
+                />
               </div>
               <div className="min-w-0">
-                <p className="text-[16px] font-bold text-white leading-tight tracking-[-0.01em]">
-                  SIM-PPM
-                </p>
-                <p className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#94A3B8] leading-tight mt-0.5 truncate">
+                <p className="text-sm sm:text-base font-extrabold text-[#161615] tracking-tight leading-tight">
                   POLITEKNIK SIBER DAN SANDI NEGARA
                 </p>
-              </div>
-            </div>
-
-            <div className="inline-flex items-center gap-2 border border-white/15 bg-white/5 rounded-full px-3 sm:px-3.5 py-1.5 shrink-0">
-              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#C6A15B]" />
-              <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] uppercase text-white/90">
-                <span className="sm:hidden">SOP 2026</span>
-                <span className="hidden sm:inline">SOP 28/PS/09/2026</span>
-              </span>
-            </div>
-          </header>
-
-          <div className="relative z-10 mt-6 lg:mt-0 space-y-3.5 sm:space-y-4 xl:space-y-5">
-            <div className="inline-flex items-center gap-2.5">
-              <span aria-hidden="true" className="w-5 h-[1.5px] bg-[#C6A15B] shrink-0" />
-              <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] uppercase text-[#94A3B8]">
-                PUSAT PENELITIAN &amp; PENGABDIAN KEPADA MASYARAKAT
-              </span>
-            </div>
-
-            <h1
-              id="gateway-hero-title"
-              className="text-2xl sm:text-3xl lg:text-4xl xl:text-[48px] leading-[1.1] font-semibold tracking-[-0.03em] text-white"
-            >
-              <span className="block">Sistem Informasi Manajemen</span>
-              <span className="block mt-0.5">
-                Penelitian &amp;{' '}
-                <span className="font-serif italic font-normal text-[#E8D5B0] text-[1.08em] tracking-normal">
-                  Pengabdian.
-                </span>
-              </span>
-            </h1>
-
-            <p className="text-[13.5px] sm:text-[15px] text-[#94A3B8] leading-relaxed max-w-lg">
-              Portal terpadu pengajuan proposal, validasi RIP/RIPKM, penelaahan oleh tiga pereviu
-              internal, hingga pengesahan Surat Perintah dan Keputusan Direktur Politeknik Siber
-              dan Sandi Negara.
-            </p>
-          </div>
-
-          <div className="relative z-10 hidden lg:grid grid-cols-3 gap-6 border-t border-white/10 pt-5 xl:pt-6">
-            {INSTITUTIONAL_PILLARS.map((pillar) => (
-              <div key={pillar.index} className="space-y-1">
-                <p className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#C6A15B]">
-                  {pillar.index}
+                <p className="text-xs sm:text-[13px] font-medium text-[#4A4945] leading-snug mt-0.5">
+                  Pusat Penelitian dan Pengabdian Masyarakat (PPM)
                 </p>
-                <p className="text-[13px] font-medium text-white leading-snug">{pillar.title}</p>
               </div>
-            ))}
-          </div>
-        </section>
+            </header>
 
-        <section
-          aria-labelledby="gateway-action-heading"
-          className="w-full lg:w-[45%] flex-1 lg:min-h-dvh bg-transparent text-[#0F172A] px-6 py-8 sm:px-10 sm:py-10 lg:p-10 xl:p-16 flex flex-col justify-between border-t border-[#E2E8F0] lg:border-t-0"
-        >
-          <div aria-hidden="true" className="hidden lg:block h-4" />
-
-          <div className="my-auto w-full max-w-[420px] mx-auto">
-            <p className="font-mono text-[11px] font-medium tracking-[0.14em] uppercase text-[#B48A3E]">
-              GERBANG AKSES TERPADU
-            </p>
-
-            <h2
-              id="gateway-action-heading"
-              className="text-2xl sm:text-[28px] font-bold text-[#0F172A] tracking-tight leading-tight mt-2"
-            >
-              Akses Ruang Kerja Dasbor
-            </h2>
-
-            <p className="text-sm text-[#64748B] leading-relaxed mt-2 mb-6 xl:mb-8">
-              Masuk dengan NIP atau email dinas terdaftar untuk mengakses pekerjaan sesuai peran
-              aktif Anda pada Pusat PPM.
-            </p>
-
-            <div className="flex flex-col gap-3.5">
-              <Link
-                href="/login"
-                id="gateway-login-btn"
-                className="group w-full rounded-2xl bg-[#0B1628] hover:bg-[#152847] px-5 py-4 min-h-[68px] flex items-center justify-between gap-4 transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1628] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F9FC]"
-              >
-                <div className="min-w-0 text-left">
-                  <span className="block text-[15px] font-semibold text-white leading-snug">
-                    Masuk ke Portal
-                  </span>
-                  <span className="block text-[12.5px] text-[#94A3B8] mt-0.5 leading-snug">
-                    Gunakan NIP atau email dinas Poltek SSN
-                  </span>
-                </div>
-
-                <span
-                  aria-hidden="true"
-                  className="w-9 h-9 bg-white/10 rounded-xl flex items-center justify-center shrink-0 transition-colors duration-200 ease-out group-hover:bg-white/15"
-                >
-                  <ArrowUpRight
-                    strokeWidth={1.5}
-                    className="w-[18px] h-[18px] text-white transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                  />
+            <div className="animate-gateway-delay-1 space-y-3">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 bg-white border-2 border-[#161615] rounded-md shadow-[2px_2px_0px_#161615]">
+                <span className="relative flex h-2 w-2" aria-hidden="true">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#E04F16] opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#E04F16]" />
                 </span>
-              </Link>
-
-              <Link
-                href="/register"
-                id="gateway-register-btn"
-                className="group w-full rounded-2xl bg-[#FFFFFF] border border-[#CBD5E1] hover:border-[#0B1628] hover:bg-slate-50/70 px-5 py-4 min-h-[68px] flex items-center justify-between gap-4 transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B1628] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F9FC]"
-              >
-                <div className="min-w-0 text-left">
-                  <span className="block text-[15px] font-semibold text-[#0F172A] leading-snug">
-                    Aktivasi Akun Dosen
-                  </span>
-                  <span className="block text-[12.5px] text-[#64748B] mt-0.5 leading-snug">
-                    Verifikasi NIP &amp; email dinas terhadap Master Pegawai
-                  </span>
-                </div>
-
-                <span
-                  aria-hidden="true"
-                  className="w-9 h-9 bg-slate-100 group-hover:bg-slate-200/70 rounded-xl flex items-center justify-center shrink-0 transition-colors duration-200 ease-out"
-                >
-                  <UserPlus
-                    strokeWidth={1.5}
-                    className="w-[18px] h-[18px] text-[#0F172A] transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                  />
+                <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#161615]">
+                  PORTAL AKADEMIK AKTIF
                 </span>
-              </Link>
+              </div>
+
+              <h1
+                id="gateway-hero-title"
+                className="text-3xl sm:text-4xl font-extrabold text-[#161615] tracking-tight leading-[1.1]"
+              >
+                SIM-PKM POLTEK SSN
+              </h1>
+
+              <p className="text-base sm:text-lg font-bold text-[#161615]/90 leading-snug">
+                Sistem Informasi Manajemen Penelitian &amp; Pengabdian Masyarakat
+              </p>
+
+              <p className="text-sm text-[#4A4945] leading-relaxed max-w-md">
+                Portal terpadu pengajuan proposal, penelaahan, penetapan, dan pelaporan kegiatan
+                penelitian serta pengabdian kepada masyarakat di Politeknik Siber dan Sandi Negara.
+              </p>
             </div>
-          </div>
 
-          <div className="w-full max-w-[420px] mx-auto pt-6 lg:pt-0 text-left">
-            <p className="font-mono text-[11px] tracking-[0.14em] uppercase text-[#94A3B8]">
-              KHUSUS SIVITAS AKADEMIKA POLTEK SSN • PUSAT PPM
-            </p>
-          </div>
-        </section>
+            <footer className="animate-gateway-delay-2 border-t border-[#161615]/20 pt-4 space-y-1 text-xs text-[#4A4945]">
+              <p className="font-semibold text-[#161615]">
+                &copy; {new Date().getFullYear()} Pusat PPM Politeknik Siber dan Sandi Negara
+              </p>
+              <p>
+                Kendala akses atau aktivasi akun? Hubungi Admin PPM:{' '}
+                <span className="font-mono font-semibold text-[#161615]">
+                  admin.umum.ppm@poltekssn.ac.id
+                </span>
+              </p>
+            </footer>
+          </section>
+
+          {/* Kolom Kanan: Kartu Autentikasi Neo-Brutalist */}
+          <section aria-label="Panel Masuk dan Aktivasi Akun" className="w-full animate-gateway-delay-1">
+            <div className="bg-white border-2 border-[#161615] rounded-xl p-6 sm:p-8 shadow-[6px_6px_0px_#161615] space-y-6">
+              {/* Segmented Tab Switcher dengan Sliding Pill */}
+              <div
+                role="tablist"
+                aria-label="Pilih mode autentikasi"
+                className="relative grid grid-cols-2 p-1.5 bg-[#F6F3EB] border-2 border-[#161615] rounded-lg"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc(50%-6px)] bg-[#F3B72B] border-2 border-[#161615] rounded-md shadow-[2px_2px_0px_#161615] transition-transform duration-200 ease-out ${
+                    activeTab === 'register' ? 'translate-x-full' : 'translate-x-0'
+                  }`}
+                />
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'login'}
+                  onClick={() => switchTab('login')}
+                  className={`relative z-10 py-2.5 px-3 text-xs sm:text-[13px] tracking-tight rounded-md transition-colors duration-200 cursor-pointer ${
+                    activeTab === 'login'
+                      ? 'text-[#161615] font-extrabold'
+                      : 'text-[#4A4945] font-bold hover:text-[#161615]'
+                  }`}
+                >
+                  MASUK AKUN
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'register'}
+                  onClick={() => switchTab('register')}
+                  className={`relative z-10 py-2.5 px-3 text-xs sm:text-[13px] tracking-tight rounded-md transition-colors duration-200 cursor-pointer ${
+                    activeTab === 'register'
+                      ? 'text-[#161615] font-extrabold'
+                      : 'text-[#4A4945] font-bold hover:text-[#161615]'
+                  }`}
+                >
+                  AKTIVASI AKUN
+                </button>
+              </div>
+
+              <div key={`${activeTab}-${tabNonce}`} className="animate-tab-panel">
+                {activeTab === 'login' ? (
+                  <LoginForm
+                    embedded
+                    initialIdentifier={prefillNip}
+                    onSwitchToRegister={() => switchTab('register')}
+                  />
+                ) : (
+                  <RegisterForm
+                    embedded
+                    onSwitchToLogin={(registeredNip) => switchTab('login', registeredNip || '')}
+                  />
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
       </main>
     </div>
   );

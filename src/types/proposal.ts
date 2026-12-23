@@ -140,8 +140,8 @@ export function getProposalStatusMeta(status: string): StatusBadgeMeta {
   if (status === 'DRAFT') {
     return {
       label: 'Draft Pemohon',
-      badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
-      dotColor: 'bg-slate-500',
+      badgeClass: 'bg-[#F6F3EB] text-[#4A4945] border-[#161615]',
+      dotColor: 'bg-[#4A4945]',
       filterBucket: 'DRAFT',
     };
   }
@@ -163,8 +163,8 @@ export function getProposalStatusMeta(status: string): StatusBadgeMeta {
     };
     return {
       label: labelMap[status] || status,
-      badgeClass: 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]',
-      dotColor: 'bg-[#BE123C]',
+      badgeClass: 'bg-[#FCE4E4] text-[#991B1B] border-[#161615]',
+      dotColor: 'bg-[#991B1B]',
       filterBucket: 'REVISI',
     };
   }
@@ -172,8 +172,8 @@ export function getProposalStatusMeta(status: string): StatusBadgeMeta {
   if (status === 'DALAM_PELAKSANAAN' || status === 'DIARSIPKAN') {
     return {
       label: status === 'DIARSIPKAN' ? 'Diarsipkan (Selesai)' : 'Dalam Pelaksanaan (180 Hari)',
-      badgeClass: 'bg-[#ECFDF5] text-[#0F766E] border-[#A7F3D0]',
-      dotColor: 'bg-[#0F766E]',
+      badgeClass: 'bg-[#DCEEE2] text-[#14532D] border-[#161615]',
+      dotColor: 'bg-[#14532D]',
       filterBucket: 'LOLOS',
     };
   }
@@ -195,10 +195,26 @@ export function getProposalStatusMeta(status: string): StatusBadgeMeta {
     MENUNGGU_VERIFIKASI_LAPORAN: 'Verifikasi & Arsip Laporan',
   };
 
+  const reviewOrDisposisiStatuses = new Set([
+    'DALAM_PROSES_REVIU',
+    'MENUNGGU_KOORDINASI_HASIL_REVIU',
+    'MENUNGGU_VERIFIKASI_REVISI',
+    'MENUNGGU_DISPOSISI_DIREKTUR',
+  ]);
+
+  if (reviewOrDisposisiStatuses.has(status)) {
+    return {
+      label: pendingLabels[status] || status,
+      badgeClass: 'bg-[#E0F2FE] text-[#0C4A6E] border-[#161615]',
+      dotColor: 'bg-[#0C4A6E]',
+      filterBucket: 'MENUNGGU',
+    };
+  }
+
   return {
     label: pendingLabels[status] || status,
-    badgeClass: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
-    dotColor: 'bg-[#B45309]',
+    badgeClass: 'bg-[#FEF3C7] text-[#78350F] border-[#161615]',
+    dotColor: 'bg-[#78350F]',
     filterBucket: 'MENUNGGU',
   };
 }

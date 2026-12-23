@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { prisma } from '@/lib/db/prisma';
+import { sanitizeLogInput } from '@/lib/security/audit';
 
 export class FileValidationError extends Error {
   statusCode: number;
@@ -153,7 +154,10 @@ export async function saveProposalFile(
       },
     });
   } catch (dbErr) {
-    console.warn('[STORAGE_DB_PERSIST_SKIPPED]', dbErr instanceof Error ? dbErr.message : dbErr);
+    console.warn(
+      '[STORAGE_DB_PERSIST_SKIPPED]',
+      sanitizeLogInput(dbErr instanceof Error ? dbErr.message : 'Unknown storage DB error')
+    );
   }
 
   return {
@@ -209,7 +213,10 @@ export async function readStoredProposalFile(fileUrl: string): Promise<Buffer | 
       return Buffer.from(stored.content);
     }
   } catch (dbErr) {
-    console.warn('[STORAGE_DB_READ_FAILED]', dbErr instanceof Error ? dbErr.message : dbErr);
+    console.warn(
+      '[STORAGE_DB_READ_FAILED]',
+      sanitizeLogInput(dbErr instanceof Error ? dbErr.message : 'Unknown storage read error')
+    );
   }
 
   return null;

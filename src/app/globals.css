@@ -36,7 +36,7 @@
 @keyframes gatewayReveal {
   from {
     opacity: 0;
-    transform: translate3d(0, 18px, 0);
+    transform: translate3d(0, 14px, 0);
   }
   to {
     opacity: 1;
@@ -44,22 +44,71 @@
   }
 }
 
+@keyframes tabPanelEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes alertPop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ledgerGridDrift {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 24px 24px;
+  }
+}
+
+.ledger-dot-bg {
+  background-color: #F6F3EB;
+  background-image: radial-gradient(rgba(22, 22, 21, 0.09) 1px, transparent 1px);
+  background-size: 24px 24px;
+  animation: ledgerGridDrift 28s linear infinite;
+}
+
 .animate-gateway-reveal {
-  animation: gatewayReveal 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: gatewayReveal 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-gateway-delay-1 {
-  animation: gatewayReveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+  animation: gatewayReveal 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
 }
 
 .animate-gateway-delay-2 {
-  animation: gatewayReveal 0.95s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
+  animation: gatewayReveal 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+}
+
+.animate-tab-panel {
+  animation: tabPanelEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-alert-pop {
+  animation: alertPop 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ledger-dot-bg,
   .animate-gateway-reveal,
   .animate-gateway-delay-1,
-  .animate-gateway-delay-2 {
+  .animate-gateway-delay-2,
+  .animate-tab-panel,
+  .animate-alert-pop {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
@@ -70,20 +119,21 @@ html {
   scroll-behavior: smooth;
 }
 
-/* Custom scrollbar matching Stitch unified-portal.html */
+/* Custom scrollbar matching Tactile Institutional Command Desk */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(241, 245, 249, 0.6);
+  background: #F6F3EB;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 9999px;
+  background: #B8B2A6;
+  border: 2px solid #F6F3EB;
+  border-radius: 6px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #161615;
 }
 
 /* Google Material Symbols Outlined */

@@ -1,9 +1,18 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { AlertCircle, ShieldAlert, UserCheck, Users, X } from 'lucide-react';
+import { ShieldAlert, UserCheck, Users } from 'lucide-react';
 import type { SopProposalItem } from '@/types/proposal';
 import { apiUrl } from '@/lib/utils/basePath';
+import {
+  NB_BTN_DANGER,
+  NB_BTN_PRIMARY,
+  NB_BTN_SECONDARY,
+  NB_INPUT_CLASS,
+  NB_LABEL_CLASS,
+  NeoBrutalAlert,
+  NeoBrutalModal,
+} from '@/components/dashboard/ui/NeoBrutalModal';
 
 interface ReviewerOption {
   id: string;
@@ -172,15 +181,13 @@ export default function AssignReviewersModal({
     otherSelected: string[]
   ) => (
     <div>
-      <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
-        {slotLabel} *
-      </label>
+      <label className={NB_LABEL_CLASS}>{slotLabel} *</label>
       <select
         required
         value={value}
         onChange={(e) => setter(e.target.value)}
         disabled={isFetching}
-        className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white text-[#0B1F4B]"
+        className={NB_INPUT_CLASS}
       >
         <option value="">-- Pilih Pereviu Internal Bebas CoI --</option>
         {eligible.map((r) => {
@@ -206,173 +213,140 @@ export default function AssignReviewersModal({
   );
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 bg-[#0B1F4B]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+    <NeoBrutalModal
+      isOpen={isOpen && Boolean(proposal)}
+      onClose={onClose}
+      title="Persetujuan & Penunjukan Tepat 3 Pereviu Internal"
+      subtitle="SOP 28/PS/09/2026 & CoI Guard • SLA Penilaian Reviu 10 Hari"
+      icon={<Users className="w-4 h-4" />}
+      maxWidthClass="max-w-2xl"
     >
-      <div className="bg-white rounded-xl max-w-2xl w-full border border-[#E2E8F0] shadow-2xl my-8 overflow-hidden">
-        <div className="h-[2px] w-full bg-gradient-to-r from-[#0B1F4B] via-[#C8962E] to-[#1D5FD6]" />
-        <div className="p-6">
-          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-            <div className="flex items-center gap-2">
-              <Users className="w-5 h-5 text-[#1D5FD6]" />
-              <div>
-                <h3 className="text-base font-bold text-[#0B1F4B]">
-                  Persetujuan &amp; Penunjukan Tepat 3 Pereviu Internal
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  SOP 28/PS/09/2026 &amp; CoI Guard • SLA Penilaian Reviu 10 Hari
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 rounded-lg text-slate-400 hover:text-[#0B1F4B] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      {errorMessage && <NeoBrutalAlert tone="error">{errorMessage}</NeoBrutalAlert>}
 
-          {errorMessage && (
-            <div className="mt-3 p-3 bg-[#FFF1F2] border border-[#FECDD3] rounded-lg text-xs text-[#BE123C] flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          <div className="mt-4 p-3.5 bg-[#F4F7FB] border border-[#E2E8F0] rounded-xl text-xs space-y-1">
-            <span className="font-mono text-[11px] font-semibold text-[#1D5FD6]">
-              {proposal.nomorProposal || proposal.id}
-            </span>
-            <p className="font-semibold text-[#0B1F4B]">{proposal.judul}</p>
-            <p className="text-[11px] text-slate-500">
-              Pemohon: <strong>{proposal.pemohon?.namaLengkap || '-'}</strong> • {proposal.prodi}
-            </p>
-          </div>
-
-          {excluded.length > 0 && (
-            <div className="mt-3 p-3 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-[11px] text-[#92400E] space-y-1">
-              <p className="font-bold flex items-center gap-1.5">
-                <ShieldAlert className="w-3.5 h-3.5" />
-                <span>
-                  {excluded.length} dosen dikecualikan otomatis oleh CoI / Status Filter:
-                </span>
-              </p>
-              {excluded.map((ex) => (
-                <p key={ex.id} className="pl-5">
-                  • <strong>{ex.namaLengkap}</strong>: {ex.exclusionReasons.join('; ')}
-                </p>
-              ))}
-            </div>
-          )}
-
-          <div className="mt-4 flex items-center gap-2 border-b border-[#E2E8F0] pb-2 text-xs">
-            <button
-              type="button"
-              onClick={() => setShowRejectMode(false)}
-              className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                !showRejectMode
-                  ? 'bg-[#0B1F4B] text-white'
-                  : 'text-slate-600 hover:bg-[#F4F7FB]'
-              }`}
-            >
-              Setujui &amp; Tunjuk 3 Pereviu
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRejectMode(true)}
-              className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                showRejectMode
-                  ? 'bg-[#BE123C] text-white'
-                  : 'text-slate-600 hover:bg-[#F4F7FB]'
-              }`}
-            >
-              Tolak Proposal
-            </button>
-          </div>
-
-          {!showRejectMode ? (
-            <form className="mt-4 space-y-3.5" onSubmit={handleAssignSubmit}>
-              {renderSlotSelect('Pereviu Internal 1 (Wajib)', slot1, setSlot1, [slot2, slot3])}
-              {renderSlotSelect('Pereviu Internal 2 (Wajib)', slot2, setSlot2, [slot1, slot3])}
-              {renderSlotSelect('Pereviu Internal 3 (Wajib)', slot3, setSlot3, [slot1, slot2])}
-
-              <div>
-                <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
-                  Nomor SK Penunjukan Pereviu
-                </label>
-                <input
-                  type="text"
-                  className="w-full text-xs font-mono rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
-                  value={skPenunjukan}
-                  onChange={(e) => setSkPenunjukan(e.target.value)}
-                />
-              </div>
-
-              <div className="pt-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-mono text-slate-500">
-                  Terpilih:{' '}
-                  <strong className={hasExactThree ? 'text-[#0F766E]' : 'text-[#BE123C]'}>
-                    {new Set(selectedIds).size} / 3 pereviu unik
-                  </strong>
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    disabled={isLoading}
-                    className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 hover:bg-[#F4F7FB] cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isLoading || !hasExactThree || isFetching}
-                    className="px-4 py-2 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-                  >
-                    <UserCheck className="w-3.5 h-3.5" />
-                    <span>{isLoading ? 'Menugaskan...' : 'Tugaskan 3 Pereviu'}</span>
-                  </button>
-                </div>
-              </div>
-            </form>
-          ) : (
-            <form className="mt-4 space-y-3.5" onSubmit={handleRejectProposal}>
-              <div>
-                <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
-                  Alasan Penolakan Proposal *
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
-                  placeholder="Jelaskan alasan penolakan proposal oleh Kapus PPM..."
-                  value={rejectReason}
-                  onChange={(e) => setRejectReason(e.target.value)}
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="px-4 py-2 rounded-lg bg-[#BE123C] hover:bg-[#9F1239] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  {isLoading ? 'Memproses...' : 'Tolak Proposal'}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
+      <div className="p-3.5 bg-[#FAF7F0] border-2 border-[#161615] rounded-lg text-xs space-y-1">
+        <span className="font-mono text-[11px] font-bold text-[#161615]">
+          {proposal.nomorProposal || proposal.id}
+        </span>
+        <p className="font-bold text-[#161615]">{proposal.judul}</p>
+        <p className="text-[11px] text-[#4A4945]">
+          Pemohon: <strong className="text-[#161615]">{proposal.pemohon?.namaLengkap || '-'}</strong> •{' '}
+          {proposal.prodi}
+        </p>
       </div>
-    </div>
+
+      {excluded.length > 0 && (
+        <div className="p-3 rounded-lg bg-[#FCE4E4] border-2 border-[#161615] text-[11px] text-[#991B1B] space-y-1">
+          <p className="font-extrabold flex items-center gap-1.5">
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {excluded.length} dosen dikecualikan otomatis oleh CoI / Status Filter:
+            </span>
+          </p>
+          {excluded.map((ex) => (
+            <p key={ex.id} className="pl-5 text-[#161615]">
+              • <strong>{ex.namaLengkap}</strong>: {ex.exclusionReasons.join('; ')}
+            </p>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 border-b-2 border-[#161615] pb-3 text-xs">
+        <button
+          type="button"
+          onClick={() => setShowRejectMode(false)}
+          className={`px-3 py-1.5 rounded-md border-2 border-[#161615] font-bold transition-all cursor-pointer ${
+            !showRejectMode
+              ? 'bg-[#F3B72B] text-[#161615] shadow-[2px_2px_0px_#161615]'
+              : 'bg-white text-[#4A4945] hover:bg-[#FAF7F0]'
+          }`}
+        >
+          Setujui &amp; Tunjuk 3 Pereviu
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowRejectMode(true)}
+          className={`px-3 py-1.5 rounded-md border-2 border-[#161615] font-bold transition-all cursor-pointer ${
+            showRejectMode
+              ? 'bg-[#FCE4E4] text-[#991B1B] shadow-[2px_2px_0px_#161615]'
+              : 'bg-white text-[#4A4945] hover:bg-[#FAF7F0]'
+          }`}
+        >
+          Tolak Proposal
+        </button>
+      </div>
+
+      {!showRejectMode ? (
+        <form className="space-y-3.5" onSubmit={handleAssignSubmit}>
+          {renderSlotSelect('Pereviu Internal 1 (Wajib)', slot1, setSlot1, [slot2, slot3])}
+          {renderSlotSelect('Pereviu Internal 2 (Wajib)', slot2, setSlot2, [slot1, slot3])}
+          {renderSlotSelect('Pereviu Internal 3 (Wajib)', slot3, setSlot3, [slot1, slot2])}
+
+          <div>
+            <label className={NB_LABEL_CLASS}>Nomor SK Penunjukan Pereviu</label>
+            <input
+              type="text"
+              className={`${NB_INPUT_CLASS} font-mono`}
+              value={skPenunjukan}
+              onChange={(e) => setSkPenunjukan(e.target.value)}
+            />
+          </div>
+
+          <div className="pt-3 border-t-2 border-[#161615] flex flex-wrap items-center justify-between gap-2.5">
+            <span className="text-[11px] font-mono text-[#4A4945]">
+              Terpilih:{' '}
+              <strong
+                className={`px-2 py-0.5 rounded border border-[#161615] ${
+                  hasExactThree
+                    ? 'bg-[#DCEEE2] text-[#14532D]'
+                    : 'bg-[#FCE4E4] text-[#991B1B]'
+                }`}
+              >
+                {new Set(selectedIds).size} / 3 pereviu unik
+              </strong>
+            </span>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isLoading}
+                className={NB_BTN_SECONDARY}
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isLoading || !hasExactThree || isFetching}
+                className={`${NB_BTN_PRIMARY} inline-flex items-center gap-1.5`}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>{isLoading ? 'Menugaskan...' : 'Tugaskan 3 Pereviu'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      ) : (
+        <form className="space-y-3.5" onSubmit={handleRejectProposal}>
+          <div>
+            <label className={NB_LABEL_CLASS}>Alasan Penolakan Proposal *</label>
+            <textarea
+              rows={3}
+              required
+              className={NB_INPUT_CLASS}
+              placeholder="Jelaskan alasan penolakan proposal oleh Kapus PPM..."
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+            />
+          </div>
+          <div className="pt-3 border-t-2 border-[#161615] flex justify-end gap-2.5">
+            <button type="button" onClick={onClose} className={NB_BTN_SECONDARY}>
+              Batal
+            </button>
+            <button type="submit" disabled={isLoading} className={NB_BTN_DANGER}>
+              {isLoading ? 'Memproses...' : 'Tolak Proposal'}
+            </button>
+          </div>
+        </form>
+      )}
+    </NeoBrutalModal>
   );
 }

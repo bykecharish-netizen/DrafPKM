@@ -203,6 +203,20 @@ async function upsertUserWithRoles(
 }
 
 async function main() {
+  // ASVS v5.0.0-6.3.2: Cegah eksekusi tidak sengaja seeding akun demo pada lingkungan produksi
+  if (process.env.NODE_ENV === 'production') {
+    if (process.env.ALLOW_PRODUCTION_SEED !== 'true') {
+      throw new Error(
+        'Seeding akun demo diblokir pada NODE_ENV=production. Tetapkan ALLOW_PRODUCTION_SEED=true dan SEED_DEMO_PASSWORD yang kuat secara eksplisit jika benar-benar diperlukan.'
+      );
+    }
+    if (!process.env.SEED_DEMO_PASSWORD || process.env.SEED_DEMO_PASSWORD.length < 15) {
+      throw new Error(
+        'Pada mode produksi, SEED_DEMO_PASSWORD wajib diisi secara eksplisit minimal 15 karakter (tanpa kata sandi bawaan).'
+      );
+    }
+  }
+
   console.log('🌱 Memulai seeding basis data SIM-PPM Poltek SSN (SOP 28/PS/09/2026)...');
 
   // Hash password demo standar ASVS L1 (>= 12 karakter) memakai modul password.ts

@@ -19,6 +19,7 @@ export interface UserProfile {
   availabilityStatus?: string;
   roles: string[];
   activeRole: string;
+  mustChangePassword?: boolean;
 }
 
 interface AuthContextType {
@@ -42,11 +43,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const redirectToGateway = useCallback(() => {
+  const redirectToGateway = useCallback((expired = false) => {
+    const target = expired ? '/login?error=session_expired' : '/';
     if (typeof window !== 'undefined') {
-      window.location.replace(withBasePath('/'));
+      window.location.replace(withBasePath(target));
     } else {
-      router.replace('/');
+      router.replace(target);
     }
   }, [router]);
 
@@ -61,7 +63,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!res.ok) {
         setUser(null);
-        redirectToGateway();
+        redirectToGateway(res.status === 401);
         return;
       }
 
@@ -69,7 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(data.user ?? null);
     } catch {
       setUser(null);
-      redirectToGateway();
+      redirectToGateway(false);
     } finally {
       setIsLoading(false);
     }
@@ -89,7 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         if (!res.ok) {
           setUser(null);
-          redirectToGateway();
+          redirectToGateway(res.status === 401);
           return;
         }
 
@@ -100,7 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         if (!cancelled) {
           setUser(null);
-          redirectToGateway();
+          redirectToGateway(false);
         }
       } finally {
         if (!cancelled) {
@@ -123,6 +125,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ targetRole }),
       });
+
+      if (res.status === 401) {
+        setUser(null);
+        redirectToGateway(true);
+        return false;
+      }
 
       if (!res.ok) {
         return false;

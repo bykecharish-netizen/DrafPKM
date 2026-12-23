@@ -79,6 +79,8 @@ export function proxy(request: NextRequest) {
   }
 
   const sessionToken =
+    request.cookies.get('__Host-session')?.value ||
+    request.cookies.get('pkm_session')?.value ||
     request.cookies.get('__Secure-session_token')?.value ||
     request.cookies.get('session_token')?.value;
   const trustedOrigins = getTrustedOrigins(request);
@@ -143,16 +145,18 @@ export function proxy(request: NextRequest) {
       return new NextResponse(null, { status: 204, headers: preflightHeaders });
     }
 
-    // Proteksi CSRF untuk seluruh endpoint mutasi (POST/PUT/PATCH/DELETE)
+    // Proteksi CSRF untuk seluruh endpoint mutasi (POST/PUT/PATCH/DELETE) — ASVS v5.0.0-3.5.1 s.d. 3.5.3
     if (MUTATING_METHODS.has(request.method)) {
       const secFetchSite = (request.headers.get('sec-fetch-site') || '').toLowerCase().trim();
-      if (secFetchSite === 'cross-site') {
+      const secFetchMode = (request.headers.get('sec-fetch-mode') || '').toLowerCase().trim();
+      if (secFetchSite === 'cross-site' || secFetchMode === 'no-cors') {
         return NextResponse.json(
           { error: 'Permintaan lintas situs (CSRF) ditolak' },
           {
             status: 403,
             headers: {
               Vary: 'Origin',
+              'Content-Type': 'application/json; charset=utf-8',
               'Cache-Control': 'no-store, no-cache, must-revalidate, private',
             },
           }
@@ -201,7 +205,9 @@ export function proxy(request: NextRequest) {
       normalizedPath.startsWith('/api/reviews') ||
       normalizedPath.startsWith('/api/users') ||
       normalizedPath.startsWith('/api/admin') ||
-      normalizedPath.startsWith('/api/auth/switch-role');
+      normalizedPath.startsWith('/api/auth/switch-role') ||
+      normalizedPath.startsWith('/api/auth/change-password') ||
+      normalizedPath.startsWith('/api/auth/activation-code');
 
     if (isProtectedApi && !sessionToken) {
       return NextResponse.json(

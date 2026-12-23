@@ -7,14 +7,13 @@ import {
   type WorkspaceNotificationItem,
 } from '@/context/DashboardWorkspaceContext';
 import { isSafeUrl } from '@/lib/security/sanitization';
-import { KEGIATAN_SCHEMES, TIMELINE_PHASES } from '@/constants/schemes';
 import { sanitizeSearchInput } from '@/lib/utils/formatters';
 import { apiUrl, withBasePath } from '@/lib/utils/basePath';
+import { handleAuthHttpStatus } from '@/lib/utils/clientAuthGuard';
 import {
   SOP_SIX_PHASE_LABELS,
   formatSlaCountdown,
   getAdminDocLabel,
-  getJenisKegiatanLabel,
   getPhaseStepIndex,
   getProposalStatusMeta,
   type SopProposalItem,
@@ -34,7 +33,6 @@ import UploadReportModal from '@/components/dashboard/modals/UploadReportModal';
 import KapusMonitoringPanel from '@/components/dashboard/panels/KapusMonitoringPanel';
 import UserManagementPanel from '@/components/dashboard/panels/UserManagementPanel';
 import {
-  AlertTriangle,
   Archive,
   CheckCircle2,
   Clock,
@@ -43,123 +41,71 @@ import {
   FileText,
   FolderOpen,
   Plus,
+  RefreshCw,
   Search,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 
 type FilterTab = 'ALL' | 'MENUNGGU' | 'REVISI' | 'LOLOS' | 'DRAFT';
 
-interface RoleHeaderConfig {
-  heading: string;
-  subtitle: string;
-  ctaLabel: string;
-  deadlineLabel: string;
-  deadlineTime: string;
-  deadlineNote: string;
-}
-
-function getRoleHeaderConfig(role: string): RoleHeaderConfig {
+function getRoleSummary(role: string): { title: string; description: string } {
   switch (role) {
     case 'PEMOHON':
       return {
-        heading: 'Ruang Kerja Pemohon Penelitian & PkM',
-        subtitle:
-          'Ajukan proposal dengan izin prinsip atasan, pantau progres 6 fase SOP, tindak lanjuti revisi, dan serahkan laporan akhir.',
-        ctaLabel: '+ Ajukan Proposal',
-        deadlineLabel: 'SLA Utama Pemohon (SOP 28/PS/09/2026):',
-        deadlineTime: 'Revisi 3 Hari • Pelaksanaan 180 Hari • Laporan 2 Hari',
-        deadlineNote:
-          'Penelitian menghasilkan Surat Perintah; Pengabdian Masyarakat menghasilkan Keputusan Direktur (Kepdir).',
+        title: 'Daftar Proposal Saya',
+        description: 'Ajukan usulan baru, pantau status evaluasi, dan serahkan laporan akhir.',
       };
     case 'KAPRODI':
       return {
-        heading: 'Validasi Kesesuaian Tema RIP / RIPKM Kaprodi',
-        subtitle:
-          'Periksa keselarasan tema proposal dosen di program studi Anda terhadap RIP dan RIPKM sebelum masuk ke Pusat PPM.',
-        ctaLabel: 'Fokus Antrean Validasi',
-        deadlineLabel: 'Cakupan Wewenang:',
-        deadlineTime: 'Khusus Proposal Program Studi Sendiri',
-        deadlineNote:
-          'Proposal yang disetujui & di-TTE otomatis diteruskan ke Staf Data PPM untuk pemeriksaan kelengkapan berkas.',
+        title: 'Validasi Tema Program Studi',
+        description: 'Tinjau kesesuaian tema proposal dosen terhadap RIP dan RIPKM program studi.',
       };
     case 'STAF_DATA_PPM':
       return {
-        heading: 'Verifikasi Kelengkapan, Penomoran, & Pengarsipan PPM',
-        subtitle:
-          'Kelola dua antrean terpisah: verifikasi kelengkapan berkas proposal (SLA 30 menit) dan pengarsipan laporan akhir (SLA 15 menit).',
-        ctaLabel: 'Buka Antrean Kelengkapan',
-        deadlineLabel: 'Standar Layanan Staf Data PPM:',
-        deadlineTime: 'Cek Kelengkapan 30 Menit • Pengarsipan Laporan 15 Menit',
-        deadlineNote:
-          'Seluruh proposal lengkap diterbitkan nomor proposalnya dan diteruskan ke Sekretaris PPM untuk pengecekan POK.',
+        title: 'Antrean Kelengkapan & Pengarsipan',
+        description: 'Verifikasi kelengkapan berkas proposal dan arsipkan laporan akhir kegiatan.',
       };
     case 'SEKRETARIS_PPM':
       return {
-        heading: 'Pemeriksaan POK PPM & Koordinasi Hasil Reviu',
-        subtitle:
-          'Periksa ketersediaan anggaran terhadap POK PPM serta koordinasikan hasil penilaian dari 3 Pereviu Internal.',
-        ctaLabel: 'Tinjau Antrean POK',
-        deadlineLabel: 'Kendali Mutu & Anggaran:',
-        deadlineTime: 'Validasi POK -> 3 Pereviu -> Nota Dinas Pengantar',
-        deadlineNote:
-          'Proposal tanpa ketersediaan POK diinformasikan langsung ke Pemohon; hasil reviu dikoordinasikan ke revisi atau Nota Dinas.',
+        title: 'Pemeriksaan POK & Koordinasi Reviu',
+        description: 'Verifikasi ketersediaan anggaran POK dan tindak lanjuti hasil penilaian pereviu.',
       };
     case 'KAPUS_PPM':
       return {
-        heading: 'Persetujuan, Penunjukan 3 Pereviu, & TTE Kepala Pusat PPM',
-        subtitle:
-          'Setujui proposal ke tahap reviu, tunjuk tepat 3 Pereviu Internal bebas CoI, periksa & TTE Nota Dinas Pengantar, dan pantau kinerja PPM.',
-        ctaLabel: 'Tinjau Antrean Persetujuan',
-        deadlineLabel: 'Target Penilaian & Otorisasi:',
-        deadlineTime: 'Wajib Tepat 3 Pereviu Aktif (Anti-CoI) • Reviu 10 Hari',
-        deadlineNote:
-          'Sistem menonaktifkan otomatis kandidat pereviu yang berkonflik kepentingan atau berstatus Tugas Belajar/Nonaktif.',
+        title: 'Seleksi, Penunjukan Pereviu & TTE',
+        description: 'Tetapkan tim penelaah internal serta tanda tangani Nota Dinas dan draf surat.',
       };
     case 'ADMIN_UMUM_PPM':
       return {
-        heading: 'Administrasi Nota Dinas & Draf Sprin / Kepdir',
-        subtitle:
-          'Susun draf Nota Dinas Pengantar (SLA 180 menit), sampaikan ke Direktur setelah di-TTE Kapus, dan susun draf Surat Perintah atau Kepdir.',
-        ctaLabel: 'Tinjau Antrean Surat',
-        deadlineLabel: 'Standar Layanan Persuratan:',
-        deadlineTime: 'Draf Nota Dinas Pengantar 180 Menit',
-        deadlineNote:
-          'Jenis dokumen otomatis mengikuti kegiatan: Surat Perintah (Penelitian) dan Keputusan Direktur (PkM).',
+        title: 'Persuratan & Dokumen Pelaksanaan',
+        description: 'Susun Nota Dinas Pengantar dan draf Surat Perintah atau Keputusan Direktur.',
       };
     case 'REVIEWER':
       return {
-        heading: 'Ruang Kerja Penilaian Pereviu Internal',
-        subtitle:
-          'Ruang kerja terisolasi (Blind Review) khusus proposal yang ditugaskan kepada Anda untuk penilaian atau verifikasi revisi.',
-        ctaLabel: 'Lihat Tugas Penilaian',
-        deadlineLabel: 'Batas Waktu Penelaahan SOP:',
-        deadlineTime: 'Form Penilaian 10 Hari • Cek Revisi 1 Hari',
-        deadlineNote:
-          'Identitas pemohon serta nilai dari dua pereviu internal lainnya dirahasiakan selama proses reviu.',
+        title: 'Penilaian Proposal Tertugas',
+        description: 'Berikan penilaian naskah dan periksa perbaikan revisi yang ditugaskan.',
       };
     case 'DIREKTUR':
       return {
-        heading: 'Disposisi Pimpinan & Pengesahan Sprin / Kepdir Direktur',
-        subtitle:
-          'Berikan disposisi atas proposal ber-Nota Dinas TTE Kapus PPM (SLA 1 hari), sahkan Surat Perintah/Kepdir, dan pantau laporan akhir terarsip.',
-        ctaLabel: 'Tinjau Antrean Disposisi',
-        deadlineLabel: 'Standar Layanan Pimpinan:',
-        deadlineTime: 'Disposisi Proposal 1 Hari • Pengesahan Sprin/Kepdir',
-        deadlineNote:
-          'Hanya proposal dengan Nota Dinas bertanda tangan elektronik Kapus PPM atau laporan akhir terarsip yang ditampilkan.',
+        title: 'Disposisi & Pengesahan Pimpinan',
+        description: 'Tinjau Nota Dinas untuk disposisi dan sahkan Surat Perintah / Kepdir.',
       };
     default:
       return {
-        heading: 'Ruang Kerja SIM-PPM Poltek SSN',
-        subtitle: 'Pengelolaan Penelitian dan Pengabdian kepada Masyarakat SOP 28/PS/09/2026.',
-        ctaLabel: 'Muat Antrean',
-        deadlineLabel: 'Status Sistem:',
-        deadlineTime: 'SOP 28/PS/09/2026 Aktif',
-        deadlineNote: '',
+        title: 'Ruang Kerja SIM-PKM',
+        description: 'Pengelolaan proposal penelitian dan pengabdian kepada masyarakat.',
       };
   }
 }
+
+const ACTION_BTN_PRIMARY =
+  'px-3 py-1.5 rounded-md border-2 border-[#161615] bg-[#E04F16] hover:bg-[#C94310] text-white text-xs font-bold shadow-[2px_2px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap';
+
+const ACTION_BTN_DARK =
+  'px-3 py-1.5 rounded-md border-2 border-[#161615] bg-[#161615] hover:bg-[#2C2C2A] text-white text-xs font-bold shadow-[2px_2px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap';
+
+const ACTION_BTN_AMBER =
+  'px-3 py-1.5 rounded-md border-2 border-[#161615] bg-[#F3B72B] hover:bg-[#E7AA1E] text-[#161615] text-xs font-bold shadow-[2px_2px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap';
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -168,28 +114,32 @@ export default function DashboardPage() {
 }
 
 function DashboardContent() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const {
+    activeSection,
+    setActiveSection,
     proposals,
     setProposals,
     setUrgentBadgeCount,
     setNotifications,
-    openGuidanceModal,
-    setActiveSection,
+    clearWorkspaceCache,
   } = useDashboardWorkspace();
 
   const [activeTab, setActiveTab] = useState<FilterTab>('ALL');
   const [stafTab, setStafTab] = useState<'KELENGKAPAN' | 'LAPORAN' | 'SEMUA'>('KELENGKAPAN');
-  const [direkturTab, setDirekturTab] = useState<'DISPOSISI_PENGESAHAN' | 'ARSIP_LAPORAN' | 'SEMUA'>('DISPOSISI_PENGESAHAN');
-  const [jenisFilter, setJenisFilter] = useState<string | null>(null);
+  const [direkturTab, setDirekturTab] = useState<'DISPOSISI_PENGESAHAN' | 'ARSIP_LAPORAN' | 'SEMUA'>(
+    'DISPOSISI_PENGESAHAN'
+  );
+  const [jenisFilter, setJenisFilter] = useState<'ALL' | 'PENELITIAN' | 'PENGABDIAN_MASYARAKAT'>(
+    'ALL'
+  );
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusStripDismissed, setStatusStripDismissed] = useState(false);
   const [expandedDetailId, setExpandedDetailId] = useState<string | null>(null);
   const [monitoringRefreshTick, setMonitoringRefreshTick] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // State modal SOP 28/PS/09/2026
+  // State modal aksi
   const [isProposalModalOpen, setIsProposalModalOpen] = useState(false);
   const [revisionProposal, setRevisionProposal] = useState<SopProposalItem | null>(null);
   const [ripProposal, setRipProposal] = useState<SopProposalItem | null>(null);
@@ -262,6 +212,9 @@ function DashboardContent() {
         headers: { 'Cache-Control': 'no-cache' },
       });
       const data = await res.json();
+      if (handleAuthHttpStatus(res.status, data, { clearCache: clearWorkspaceCache, refreshUser })) {
+        return;
+      }
       if (res.ok && data.success) {
         applyLoadedProposals(data.data || []);
       }
@@ -270,7 +223,7 @@ function DashboardContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [user, applyLoadedProposals]);
+  }, [user, applyLoadedProposals, clearWorkspaceCache, refreshUser]);
 
   useEffect(() => {
     if (!user) return;
@@ -283,6 +236,12 @@ function DashboardContent() {
           headers: { 'Cache-Control': 'no-cache' },
         });
         const data = await res.json();
+        if (
+          !cancelled &&
+          handleAuthHttpStatus(res.status, data, { clearCache: clearWorkspaceCache, refreshUser })
+        ) {
+          return;
+        }
         if (!cancelled && res.ok && data.success) {
           applyLoadedProposals(data.data || []);
         }
@@ -296,7 +255,7 @@ function DashboardContent() {
     return () => {
       cancelled = true;
     };
-  }, [user, applyLoadedProposals]);
+  }, [user, applyLoadedProposals, clearWorkspaceCache, refreshUser]);
 
   const handleActionSuccess = (message?: string) => {
     if (message) showToast(message);
@@ -313,6 +272,9 @@ function DashboardContent() {
         body: JSON.stringify({ submit: true }),
       });
       const data = await res.json();
+      if (handleAuthHttpStatus(res.status, data, { clearCache: clearWorkspaceCache, refreshUser })) {
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Gagal mengajukan draft ke Kaprodi');
       handleActionSuccess(data.message);
     } catch (err: unknown) {
@@ -331,6 +293,9 @@ function DashboardContent() {
         cache: 'no-store',
       });
       const data = await res.json();
+      if (handleAuthHttpStatus(res.status, data, { clearCache: clearWorkspaceCache, refreshUser })) {
+        return;
+      }
       const targetUrl: string | undefined = data.downloadUrl || data.documentUrl;
       if (res.ok && targetUrl && isSafeUrl(targetUrl)) {
         const resolved = targetUrl.startsWith('/') ? withBasePath(targetUrl) : targetUrl;
@@ -387,7 +352,7 @@ function DashboardContent() {
         }
       }
 
-      if (jenisFilter && p.jenisKegiatan !== jenisFilter) return false;
+      if (jenisFilter !== 'ALL' && p.jenisKegiatan !== jenisFilter) return false;
 
       if (q) {
         const haystack = [
@@ -421,19 +386,7 @@ function DashboardContent() {
   const isReviewer = activeRole === 'REVIEWER';
   const showMonitoringAndAdmin =
     activeRole === 'KAPUS_PPM' || activeRole === 'DIREKTUR';
-  const headerConfig = getRoleHeaderConfig(activeRole);
-
-  const handlePrimaryCta = () => {
-    if (activeRole === 'PEMOHON') {
-      setIsProposalModalOpen(true);
-      return;
-    }
-    if (activeRole === 'STAF_DATA_PPM') {
-      setStafTab('KELENGKAPAN');
-    }
-    setActiveSection('usulan');
-    document.getElementById('usulan-section')?.scrollIntoView({ behavior: 'smooth' });
-  };
+  const roleSummary = getRoleSummary(activeRole);
 
   const renderRoleActionButton = (prop: SopProposalItem) => {
     if (activeRole === 'PEMOHON' && prop.pemohon?.id === user.id) {
@@ -442,7 +395,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => handleSubmitDraftProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Ajukan ke Kaprodi
           </button>
@@ -456,7 +409,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setRevisionProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#B45309] hover:bg-[#92400E] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_AMBER}
           >
             Unggah Revisi
           </button>
@@ -467,7 +420,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setUploadReportProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Unggah Laporan Akhir
           </button>
@@ -480,7 +433,7 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setRipProposal(prop)}
-          className="px-3 py-1.5 rounded-lg bg-[#1D5FD6] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer"
+          className={ACTION_BTN_PRIMARY}
         >
           Validasi RIP/RIPKM &amp; TTE
         </button>
@@ -495,7 +448,7 @@ function DashboardContent() {
             onClick={() =>
               setCompletenessModalState({ proposal: prop, mode: 'COMPLETENESS' })
             }
-            className="px-3 py-1.5 rounded-lg bg-[#1D5FD6] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Cek Kelengkapan &amp; Nomor
           </button>
@@ -508,7 +461,7 @@ function DashboardContent() {
             onClick={() =>
               setCompletenessModalState({ proposal: prop, mode: 'ARCHIVE_REPORT' })
             }
-            className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+            className={ACTION_BTN_PRIMARY}
           >
             <Archive className="w-3.5 h-3.5" />
             <span>Terima &amp; Arsipkan</span>
@@ -523,7 +476,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setPokProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Periksa Anggaran POK
           </button>
@@ -534,7 +487,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setCoordinateProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#1D5FD6] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Koordinasi Hasil Reviu
           </button>
@@ -548,7 +501,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setAssignProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Tunjuk 3 Pereviu Internal
           </button>
@@ -559,7 +512,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setNotaDinasProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Periksa &amp; TTE Nota Dinas
           </button>
@@ -570,7 +523,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setDokumenAdminProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Periksa Draf {getAdminDocLabel(prop.jenisKegiatan)}
           </button>
@@ -585,7 +538,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setReviewProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold cursor-pointer"
+            className={ownRev?.isLocked ? ACTION_BTN_DARK : ACTION_BTN_PRIMARY}
           >
             {ownRev?.isLocked ? 'Lihat Form Terkunci' : 'Isi Form Penilaian'}
           </button>
@@ -596,7 +549,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setReviewProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Periksa Revisi
           </button>
@@ -613,7 +566,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setNotaDinasProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Susun Draf Nota Dinas
           </button>
@@ -624,7 +577,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setNotaDinasProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_AMBER}
           >
             Sampaikan ke Direktur
           </button>
@@ -638,7 +591,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setDokumenAdminProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#1D5FD6] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Susun Draf {getAdminDocLabel(prop.jenisKegiatan)}
           </button>
@@ -652,7 +605,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setDisposisiProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Disposisi Nota Dinas
           </button>
@@ -663,7 +616,7 @@ function DashboardContent() {
           <button
             type="button"
             onClick={() => setDokumenAdminProposal(prop)}
-            className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D9488] text-white text-xs font-semibold cursor-pointer"
+            className={ACTION_BTN_PRIMARY}
           >
             Sahkan {getAdminDocLabel(prop.jenisKegiatan)}
           </button>
@@ -674,519 +627,600 @@ function DashboardContent() {
     return null;
   };
 
+  const statusTabs: Array<{ key: FilterTab; label: string; count: number }> = [
+    { key: 'ALL', label: 'Semua', count: bucketCounts.total },
+    { key: 'MENUNGGU', label: 'Proses', count: bucketCounts.menunggu },
+    { key: 'REVISI', label: 'Revisi', count: bucketCounts.revisi },
+    { key: 'LOLOS', label: 'Selesai', count: bucketCounts.lolos },
+    ...(activeRole === 'PEMOHON' || bucketCounts.draft > 0
+      ? [{ key: 'DRAFT' as FilterTab, label: 'Draft', count: bucketCounts.draft }]
+      : []),
+  ];
+
+  const isMonitoringView = showMonitoringAndAdmin && activeSection === 'skema';
+  const isUserMgmtView = showMonitoringAndAdmin && activeSection === 'profil';
+
   return (
-    <div className="max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <div className="max-w-[1320px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 max-w-sm bg-[#0B1F4B] text-white px-4 py-3 rounded-xl shadow-xl border border-[#C8962E]/40 text-xs flex items-start gap-2.5"
+          className="fixed bottom-5 right-5 z-50 max-w-sm bg-white text-[#161615] px-4 py-3 rounded-xl border-2 border-[#161615] shadow-[4px_4px_0px_#161615] text-xs flex items-start gap-2.5"
         >
-          <CheckCircle2 className="w-4 h-4 text-[#C8962E] shrink-0 mt-0.5" />
-          <span className="leading-relaxed flex-1">{toastMessage}</span>
+          <span className="w-5 h-5 rounded bg-[#DCEEE2] border border-[#161615] inline-flex items-center justify-center shrink-0 mt-0.5">
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#14532D]" />
+          </span>
+          <span className="leading-relaxed font-semibold flex-1">{toastMessage}</span>
           <button
             type="button"
             onClick={() => setToastMessage(null)}
-            className="text-slate-300 hover:text-white cursor-pointer"
+            aria-label="Tutup notifikasi"
+            className="p-0.5 rounded border border-[#161615] bg-[#F6F3EB] hover:bg-[#FCE4E4] text-[#161615] cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* 1. Header Ruang Kerja Berdasarkan activeRole */}
-      <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-[#1D5FD6] uppercase tracking-wider">
-            <span>{user.prodi || 'Pusat PPM'}</span>
-            <span>•</span>
-            <span>PERAN AKTIF: {activeRole}</span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#0B1F4B] tracking-[-0.02em]">
-            {headerConfig.heading}
-          </h1>
-          <p className="text-xs sm:text-[13px] text-slate-600 max-w-2xl">
-            {headerConfig.subtitle}
+      {/* Header Halaman Ringkas (Tanpa Kartu Berlapis) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg sm:text-xl font-extrabold text-[#161615] tracking-tight">
+            {isMonitoringView
+              ? 'Monitoring Kegiatan PPM'
+              : isUserMgmtView
+              ? 'Manajemen Pengguna & Peran'
+              : roleSummary.title}
+          </h2>
+          <p className="text-xs text-[#4A4945] mt-0.5">
+            {isMonitoringView
+              ? 'Pantauan progres reviu, disposisi, dan pengarsipan secara menyeluruh.'
+              : isUserMgmtView
+              ? 'Pengaturan akun dosen, verifikasi, dan penetapan peran.'
+              : `${user.prodi || 'Pusat PPM'} — ${roleSummary.description}`}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handlePrimaryCta}
-          className="px-4 py-2.5 rounded-xl bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0 self-start sm:self-auto shadow-sm"
-        >
-          {activeRole === 'PEMOHON' && <Plus className="w-4 h-4" />}
-          <span>{headerConfig.ctaLabel}</span>
-        </button>
-      </section>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {showMonitoringAndAdmin && (
+            <div className="inline-flex bg-white p-1 rounded-md border border-[#161615] text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveSection('beranda')}
+                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${
+                  !isMonitoringView && !isUserMgmtView
+                    ? 'bg-[#F3B72B] text-[#161615] font-bold border border-[#161615]'
+                    : 'text-[#4A4945] hover:text-[#161615]'
+                }`}
+              >
+                Antrean Tugas
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSection('skema')}
+                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${
+                  isMonitoringView
+                    ? 'bg-[#F3B72B] text-[#161615] font-bold border border-[#161615]'
+                    : 'text-[#4A4945] hover:text-[#161615]'
+                }`}
+              >
+                Monitoring
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSection('profil')}
+                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${
+                  isUserMgmtView
+                    ? 'bg-[#F3B72B] text-[#161615] font-bold border border-[#161615]'
+                    : 'text-[#4A4945] hover:text-[#161615]'
+                }`}
+              >
+                Pengguna
+              </button>
+            </div>
+          )}
 
-      {/* 2. Info SLA & Ketentuan Peran */}
-      {!statusStripDismissed && (
-        <div className="bg-white border border-[#E2E8F0] rounded-xl px-4 py-3 flex items-start justify-between gap-3 text-xs shadow-[0_1px_2px_rgba(11,31,75,0.04)]">
-          <div className="flex items-start gap-2.5">
-            <Clock className="w-4 h-4 text-[#C8962E] shrink-0 mt-0.5" />
-            <div>
-              <p className="text-[#0B1F4B] font-semibold">
-                {headerConfig.deadlineLabel}{' '}
-                <span className="font-mono text-[#1D5FD6]">{headerConfig.deadlineTime}</span>
-              </p>
-              {headerConfig.deadlineNote && (
-                <p className="text-[11px] text-slate-500 mt-0.5">{headerConfig.deadlineNote}</p>
+          {activeRole === 'PEMOHON' && !isMonitoringView && !isUserMgmtView && (
+            <button
+              type="button"
+              onClick={() => setIsProposalModalOpen(true)}
+              className="px-4 py-2 rounded-md border-2 border-[#161615] bg-[#E04F16] hover:bg-[#C94310] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-[3px_3px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Ajukan Proposal Baru</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Mode 1: Monitoring Ringkas (Kapus / Direktur) */}
+      {isMonitoringView ? (
+        <KapusMonitoringPanel refreshTrigger={monitoringRefreshTick} />
+      ) : isUserMgmtView ? (
+        /* Mode 2: Manajemen Pengguna (Kapus / Direktur) */
+        <UserManagementPanel onNotify={showToast} />
+      ) : (
+        /* Mode 3 (Default): Ruang Kerja Utama Ringkas & Langsung Siap Pakai */
+        <>
+          {/* 3 Kartu Ringkasan KPI Ramping */}
+          <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('ALL')}
+              className={`text-left rounded-xl border-2 border-[#161615] px-4 py-3.5 shadow-[3px_3px_0px_#161615] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                activeTab === 'ALL' ? 'bg-[#F3B72B]/25' : 'bg-white hover:bg-[#FAF7F0]'
+              }`}
+            >
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#4A4945]">
+                  {isReviewer ? 'Tugas Reviu' : 'Total Proposal'}
+                </p>
+                <p className="font-mono text-2xl font-extrabold text-[#161615] mt-0.5">
+                  {bucketCounts.total}
+                </p>
+              </div>
+              <span className="w-9 h-9 rounded-md bg-[#F6F3EB] border border-[#161615] inline-flex items-center justify-center text-[#161615] shrink-0">
+                <FolderOpen className="w-4 h-4" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTab(
+                  bucketCounts.menunggu === 0 && bucketCounts.revisi > 0 ? 'REVISI' : 'MENUNGGU'
+                )
+              }
+              className={`text-left rounded-xl border-2 border-[#161615] px-4 py-3.5 shadow-[3px_3px_0px_#161615] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                activeTab === 'MENUNGGU' || activeTab === 'REVISI'
+                  ? 'bg-[#FEF3C7]'
+                  : 'bg-white hover:bg-[#FAF7F0]'
+              }`}
+            >
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#4A4945]">
+                  Proses &amp; Revisi
+                </p>
+                <div className="flex items-baseline gap-2 mt-0.5">
+                  <span className="font-mono text-2xl font-extrabold text-[#161615]">
+                    {bucketCounts.menunggu + bucketCounts.revisi}
+                  </span>
+                  {bucketCounts.revisi > 0 && (
+                    <span className="font-mono text-[11px] font-bold text-[#991B1B]">
+                      ({bucketCounts.revisi} revisi)
+                    </span>
+                  )}
+                </div>
+              </div>
+              <span className="w-9 h-9 rounded-md bg-[#FEF3C7] border border-[#161615] inline-flex items-center justify-center text-[#78350F] shrink-0">
+                <Clock className="w-4 h-4" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('LOLOS')}
+              className={`text-left rounded-xl border-2 border-[#161615] px-4 py-3.5 shadow-[3px_3px_0px_#161615] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                activeTab === 'LOLOS' ? 'bg-[#DCEEE2]' : 'bg-white hover:bg-[#FAF7F0]'
+              }`}
+            >
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#4A4945]">
+                  Berjalan &amp; Arsip
+                </p>
+                <p className="font-mono text-2xl font-extrabold text-[#14532D] mt-0.5">
+                  {bucketCounts.lolos}
+                </p>
+              </div>
+              <span className="w-9 h-9 rounded-md bg-[#DCEEE2] border border-[#161615] inline-flex items-center justify-center text-[#14532D] shrink-0">
+                <FileCheck2 className="w-4 h-4" />
+              </span>
+            </button>
+          </section>
+
+          {/* Kontainer Utama Daftar Proposal */}
+          <section
+            id="usulan-section"
+            className="bg-white border-2 border-[#161615] rounded-xl shadow-[4px_4px_0px_#161615] overflow-hidden scroll-mt-20"
+          >
+            {/* Toolbar Filter & Pencarian */}
+            <div className="p-4 sm:p-5 border-b border-[#161615]/20 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter status proposal">
+                  {statusTabs.map((tab) => {
+                    const isSelected = activeTab === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => setActiveTab(tab.key)}
+                        className={`px-3 py-1.5 rounded-md text-xs font-bold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                          isSelected
+                            ? 'bg-[#F3B72B] text-[#161615] border-[#161615]'
+                            : 'bg-[#FAF7F0] text-[#4A4945] border-transparent hover:border-[#161615]/30 hover:text-[#161615]'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-[#161615]/40 text-[#161615]">
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isReviewer && (
+                    <select
+                      aria-label="Filter jenis kegiatan"
+                      value={jenisFilter}
+                      onChange={(e) =>
+                        setJenisFilter(
+                          e.target.value as 'ALL' | 'PENELITIAN' | 'PENGABDIAN_MASYARAKAT'
+                        )
+                      }
+                      className="px-2.5 py-1.5 text-xs font-semibold rounded-md border border-[#161615] bg-white text-[#161615] focus:outline-none"
+                    >
+                      <option value="ALL">Semua Jenis</option>
+                      <option value="PENELITIAN">Penelitian</option>
+                      <option value="PENGABDIAN_MASYARAKAT">PkM</option>
+                    </select>
+                  )}
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#4A4945] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cari nomor atau judul..."
+                      className="pl-8 pr-3 py-1.5 text-xs rounded-md border border-[#161615] bg-white focus:bg-[#FFFDF7] focus:outline-none w-52 sm:w-60"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={fetchProposals}
+                    aria-label="Muat ulang daftar proposal"
+                    title="Muat ulang"
+                    className="p-1.5 rounded-md border border-[#161615] bg-white hover:bg-[#FAF7F0] text-[#161615] cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              {activeRole === 'STAF_DATA_PPM' && (
+                <div className="flex flex-wrap gap-1.5 text-xs pt-1 border-t border-[#161615]/10">
+                  {[
+                    ['KELENGKAPAN', 'Antrean Kelengkapan & Penomoran'],
+                    ['LAPORAN', 'Antrean Pengarsipan Laporan'],
+                    ['SEMUA', 'Semua Berkas'],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setStafTab(key as typeof stafTab)}
+                      className={`px-3 py-1 rounded-md border font-semibold transition-colors cursor-pointer ${
+                        stafTab === key
+                          ? 'bg-[#161615] text-white border-[#161615]'
+                          : 'bg-white text-[#4A4945] border-[#161615]/30 hover:text-[#161615]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {activeRole === 'DIREKTUR' && (
+                <div className="flex flex-wrap gap-1.5 text-xs pt-1 border-t border-[#161615]/10">
+                  {[
+                    ['DISPOSISI_PENGESAHAN', 'Menunggu Disposisi & Pengesahan'],
+                    ['ARSIP_LAPORAN', 'Laporan Terarsip'],
+                    ['SEMUA', 'Semua'],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setDirekturTab(key as typeof direkturTab)}
+                      className={`px-3 py-1 rounded-md border font-semibold transition-colors cursor-pointer ${
+                        direkturTab === key
+                          ? 'bg-[#161615] text-white border-[#161615]'
+                          : 'bg-white text-[#4A4945] border-[#161615]/30 hover:text-[#161615]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setStatusStripDismissed(true)}
-            aria-label="Tutup informasi SLA"
-            className="text-slate-400 hover:text-[#0B1F4B] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
 
-      {/* 3. Kartu Ringkasan KPI */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {[
-          {
-            label: isReviewer ? 'Tugas Reviu Saya' : 'Total Proposal',
-            value: bucketCounts.total,
-            tab: 'ALL' as FilterTab,
-            Icon: FolderOpen,
-            accent: 'text-[#0B1F4B]',
-          },
-          {
-            label: 'Menunggu Proses',
-            value: bucketCounts.menunggu,
-            tab: 'MENUNGGU' as FilterTab,
-            Icon: Clock,
-            accent: 'text-[#B45309]',
-          },
-          {
-            label: 'Revisi / Dikembalikan',
-            value: bucketCounts.revisi,
-            tab: 'REVISI' as FilterTab,
-            Icon: AlertTriangle,
-            accent: 'text-[#BE123C]',
-          },
-          {
-            label: 'Pelaksanaan & Arsip',
-            value: bucketCounts.lolos,
-            tab: 'LOLOS' as FilterTab,
-            Icon: FileCheck2,
-            accent: 'text-[#0F766E]',
-          },
-        ].map(({ label, value, tab, Icon, accent }) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setActiveTab(tab)}
-            className={`text-left bg-white rounded-xl border p-4 transition-all cursor-pointer ${
-              activeTab === tab
-                ? 'border-[#1D5FD6] ring-2 ring-[#1D5FD6]/15'
-                : 'border-[#E2E8F0] hover:border-[#0B1F4B]/30'
-            }`}
-          >
-            <div className="flex items-center justify-between text-xs text-slate-500 mb-2">
-              <span className="font-medium">{label}</span>
-              <Icon className={`w-4 h-4 ${accent}`} />
-            </div>
-            <p className={`font-mono text-2xl font-bold ${accent}`}>{value}</p>
-          </button>
-        ))}
-      </section>
-
-      {/* 4. Panel Monitoring & Manajemen Peran (Dilarang untuk REVIEWER) */}
-      {showMonitoringAndAdmin && (
-        <div className="space-y-6">
-          <KapusMonitoringPanel refreshTrigger={monitoringRefreshTick} />
-          <UserManagementPanel onNotify={showToast} />
-        </div>
-      )}
-
-      {/* 5. Antrean Pekerjaan Utama Berbasis Peran */}
-      <section
-        id="usulan-section"
-        className="bg-white border border-[#E2E8F0] rounded-xl p-5 sm:p-6 shadow-[0_1px_2px_rgba(11,31,75,0.04)] space-y-5 scroll-mt-20"
-      >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
-          <div className="space-y-1">
-            <h2 className="text-base font-bold text-[#0B1F4B]">
-              {activeRole === 'STAF_DATA_PPM'
-                ? 'Antrean Kerja Staf Data PPM'
-                : activeRole === 'DIREKTUR'
-                ? 'Antrean Disposisi, Pengesahan, & Laporan Akhir'
-                : activeRole === 'REVIEWER'
-                ? 'Daftar Proposal Penelaahan Tertugas'
-                : 'Daftar Proposal & Status SOP 28/PS/09/2026'}
-            </h2>
-
-            {/* Sub-tab khusus STAF_DATA_PPM (2 Tab Kerja Terpisah + Semua) */}
-            {activeRole === 'STAF_DATA_PPM' && (
-              <div className="inline-flex flex-wrap gap-1.5 pt-1 text-xs">
-                {[
-                  ['KELENGKAPAN', '1. Kelengkapan & Penomoran (30 Menit)'],
-                  ['LAPORAN', '2. Terima & Arsip Laporan Akhir (15 Menit)'],
-                  ['SEMUA', 'Semua Antrean Pasca-Kaprodi'],
-                ].map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setStafTab(key as typeof stafTab)}
-                    className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer ${
-                      stafTab === key
-                        ? 'bg-[#0B1F4B] text-white border-[#0B1F4B]'
-                        : 'bg-[#F4F7FB] text-slate-700 border-[#E2E8F0]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+            {/* Tabel Data Bersih */}
+            {isLoading ? (
+              <div className="py-12 text-center text-xs text-[#4A4945]">
+                Memuat daftar proposal...
               </div>
-            )}
-
-            {/* Sub-tab khusus DIREKTUR */}
-            {activeRole === 'DIREKTUR' && (
-              <div className="inline-flex flex-wrap gap-1.5 pt-1 text-xs">
-                {[
-                  ['DISPOSISI_PENGESAHAN', 'Antrean Disposisi & Pengesahan'],
-                  ['ARSIP_LAPORAN', 'Laporan Akhir Terarsip & Nota Dinas'],
-                  ['SEMUA', 'Semua dalam Wewenang Direktur'],
-                ].map(([key, label]) => (
+            ) : filteredProposals.length === 0 ? (
+              <div className="py-12 px-6 text-center space-y-2 bg-[#FAF7F0]/40">
+                <p className="text-sm font-bold text-[#161615]">
+                  Belum ada proposal pada tampilan ini
+                </p>
+                <p className="text-xs text-[#4A4945]">
+                  {activeRole === 'PEMOHON' && proposals.length === 0
+                    ? 'Klik tombol "Ajukan Proposal Baru" untuk membuat pengajuan pertama Anda.'
+                    : 'Coba ubah filter status atau kata kunci pencarian.'}
+                </p>
+                {(activeTab !== 'ALL' || searchQuery || jenisFilter !== 'ALL') && (
                   <button
-                    key={key}
                     type="button"
-                    onClick={() => setDirekturTab(key as typeof direkturTab)}
-                    className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer ${
-                      direkturTab === key
-                        ? 'bg-[#0B1F4B] text-white border-[#0B1F4B]'
-                        : 'bg-[#F4F7FB] text-slate-700 border-[#E2E8F0]'
-                    }`}
+                    onClick={() => {
+                      setActiveTab('ALL');
+                      setSearchQuery('');
+                      setJenisFilter('ALL');
+                    }}
+                    className="mt-1 px-3 py-1.5 rounded-md border border-[#161615] bg-white hover:bg-[#F3B72B] text-xs font-bold text-[#161615] cursor-pointer"
                   >
-                    {label}
+                    Tampilkan Semua
                   </button>
-                ))}
+                )}
               </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nomor atau judul..."
-                className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-[#E2E8F0] bg-[#F4F7FB] focus:bg-white outline-none w-52"
-              />
-            </div>
-
-            {jenisFilter && (
-              <button
-                type="button"
-                onClick={() => setJenisFilter(null)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#EFF6FF] text-[#1D5FD6] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                <span>{getJenisKegiatanLabel(jenisFilter)} ×</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Daftar Proposal */}
-        {isLoading ? (
-          <div className="py-12 text-center text-xs text-slate-500">
-            Memuat antrean pekerjaan sesuai peran {activeRole}...
-          </div>
-        ) : filteredProposals.length === 0 ? (
-          <div className="py-12 text-center space-y-2">
-            <p className="text-sm font-semibold text-[#0B1F4B]">
-              Tidak ada proposal pada antrean ini
-            </p>
-            <p className="text-xs text-slate-500">
-              Coba ubah filter tab atau tunggu pengajuan masuk sesuai alur SOP 28/PS/09/2026.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {filteredProposals.map((prop) => {
-              const statusMeta = getProposalStatusMeta(prop.status);
-              const phaseIdx = getPhaseStepIndex(prop.fase);
-              const isExpanded = expandedDetailId === prop.id;
-              const slaBadge =
-                (activeRole === 'PEMOHON' &&
-                  (formatSlaCountdown(prop.slaRevisiBatasAt, 'SLA Revisi 3 Hari') ||
-                    formatSlaCountdown(prop.slaPelaksanaanBatasAt, 'Pelaksanaan 180 Hari') ||
-                    formatSlaCountdown(prop.slaLaporanBatasAt, 'SLA Laporan 2 Hari'))) ||
-                (activeRole === 'REVIEWER' &&
-                  (prop.status === 'MENUNGGU_VERIFIKASI_REVISI'
-                    ? formatSlaCountdown(prop.slaCekRevisiBatasAt, 'SLA Cek Revisi 1 Hari')
-                    : formatSlaCountdown(prop.slaReviuBatasAt, 'SLA Reviu 10 Hari'))) ||
-                null;
-
-              return (
-                <article
-                  key={prop.id}
-                  className="rounded-xl border border-[#E2E8F0] hover:border-[#1D5FD6]/40 bg-[#F4F7FB]/35 p-4 sm:p-5 space-y-3.5 transition-colors"
-                >
-                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span className="font-mono font-bold text-[#1D5FD6] bg-[#EFF6FF] border border-[#DBEAFE] px-2 py-0.5 rounded">
-                          {prop.nomorProposal || 'Belum Bernomor'}
-                        </span>
-                        <span className="font-semibold text-[#0B1F4B] bg-white border border-[#E2E8F0] px-2 py-0.5 rounded">
-                          {getJenisKegiatanLabel(prop.jenisKegiatan)}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border font-semibold ${statusMeta.badgeClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotColor}`} />
-                          <span>{statusMeta.label}</span>
-                        </span>
-                        {slaBadge && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309] font-mono font-semibold">
-                            <Clock className="w-3 h-3" />
-                            <span>{slaBadge}</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <h3 className="text-sm font-bold text-[#0B1F4B] leading-snug">
-                        {prop.judul}
-                      </h3>
-
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
-                        <span>
-                          Pemohon:{' '}
-                          <strong className="text-[#0B1F4B]">
-                            {isReviewer ? '[PENELAAHAN ANONIM]' : prop.pemohon?.namaLengkap || '-'}
-                          </strong>
-                        </span>
-                        <span>Prodi: {prop.prodi}</span>
-                        {!isReviewer && prop.nomorNotaDinas && (
-                          <span className="font-mono">Nota Dinas: {prop.nomorNotaDinas}</span>
-                        )}
-                        {!isReviewer && prop.nomorDokumenAdministrasi && (
-                          <span className="font-mono text-[#0F766E] font-semibold">
-                            {getAdminDocLabel(prop.jenisKegiatan)}: {prop.nomorDokumenAdministrasi}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenDocument(prop.id, 'proposal')}
-                        className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F4F7FB] text-xs font-semibold text-[#0B1F4B] inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-[#1D5FD6]" />
-                        <span>{isReviewer ? 'PDF Anonim' : 'PDF Proposal'}</span>
-                      </button>
-
-                      {!isReviewer && prop.laporanAkhirUrl && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDocument(prop.id, 'report')}
-                          className="px-3 py-1.5 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-xs font-semibold text-[#0F766E] inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <FileCheck2 className="w-3.5 h-3.5" />
-                          <span>PDF Laporan</span>
-                        </button>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-[#F6F3EB] border-b border-[#161615]/25 text-[11px] font-bold uppercase tracking-wider text-[#4A4945]">
+                    <tr>
+                      <th className="py-2.5 px-4 whitespace-nowrap">Nomor &amp; Skema</th>
+                      <th className="py-2.5 px-4 min-w-[210px]">Judul &amp; Pengusul</th>
+                      {!isReviewer && (
+                        <th className="py-2.5 px-3 whitespace-nowrap">Tahap</th>
                       )}
+                      <th className="py-2.5 px-3 whitespace-nowrap">Status &amp; SLA</th>
+                      <th className="py-2.5 px-4 text-right whitespace-nowrap">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#161615]/15">
+                    {filteredProposals.map((prop) => {
+                      const statusMeta = getProposalStatusMeta(prop.status);
+                      const phaseIdx = getPhaseStepIndex(prop.fase);
+                      const progressPct =
+                        prop.status === 'DIARSIPKAN'
+                          ? 100
+                          : Math.round(((phaseIdx + 1) / SOP_SIX_PHASE_LABELS.length) * 100);
+                      const isExpanded = expandedDetailId === prop.id;
+                      const slaBadge =
+                        (activeRole === 'PEMOHON' &&
+                          (formatSlaCountdown(prop.slaRevisiBatasAt, 'Revisi 3 Hari') ||
+                            formatSlaCountdown(prop.slaPelaksanaanBatasAt, 'Pelaksanaan 180 Hari') ||
+                            formatSlaCountdown(prop.slaLaporanBatasAt, 'Laporan 2 Hari'))) ||
+                        (activeRole === 'REVIEWER' &&
+                          (prop.status === 'MENUNGGU_VERIFIKASI_REVISI'
+                            ? formatSlaCountdown(prop.slaCekRevisiBatasAt, 'Cek Revisi 1 Hari')
+                            : formatSlaCountdown(prop.slaReviuBatasAt, 'Reviu 10 Hari'))) ||
+                        null;
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedDetailId(isExpanded ? null : prop.id)
-                        }
-                        className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F4F7FB] text-xs font-semibold text-slate-600 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>{isExpanded ? 'Tutup Detail' : 'Detail'}</span>
-                      </button>
-
-                      {renderRoleActionButton(prop)}
-                    </div>
-                  </div>
-
-                  {/* Tracker Progres 6 Fase SOP (khusus Pemohon & Peran Manajemen non-Reviewer) */}
-                  {!isReviewer && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 pt-1">
-                      {SOP_SIX_PHASE_LABELS.map((label, idx) => {
-                        const completed = idx < phaseIdx || prop.status === 'DIARSIPKAN';
-                        const current = idx === phaseIdx && prop.status !== 'DIARSIPKAN';
-                        return (
-                          <div
-                            key={label}
-                            className={`px-2 py-1 rounded text-[10px] font-medium truncate border ${
-                              completed
-                                ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#0F766E]'
-                                : current
-                                ? 'bg-[#EFF6FF] border-[#1D5FD6] text-[#0B1F4B] font-bold'
-                                : 'bg-white border-[#E2E8F0] text-slate-400'
-                            }`}
-                            title={label}
-                          >
-                            {label}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Panel Detail & Catatan Revisi / Hasil Reviu */}
-                  {isExpanded && (
-                    <div className="pt-3 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                      <div className="p-3 rounded-lg bg-white border border-[#E2E8F0] space-y-1.5">
-                        <p className="font-bold text-[#0B1F4B]">
-                          Catatan Tahapan &amp; Administrasi SOP
-                        </p>
-                        <p className="text-slate-600">
-                          <strong>Izin Prinsip:</strong>{' '}
-                          {prop.izinPrinsipAtasan ? 'Dikonfirmasi' : 'Belum'}{' '}
-                          {prop.izinPrinsipNomor ? `(${prop.izinPrinsipNomor})` : ''}
-                        </p>
-                        {!isReviewer && prop.catatanKaprodi && (
-                          <p className="text-slate-600">
-                            <strong>Kaprodi (RIP/RIPKM):</strong> {prop.catatanKaprodi}
-                          </p>
-                        )}
-                        {!isReviewer && prop.catatanKelengkapan && (
-                          <p className="text-slate-600">
-                            <strong>Staf Data PPM:</strong> {prop.catatanKelengkapan}
-                          </p>
-                        )}
-                        {!isReviewer && prop.catatanAnggaranPok && (
-                          <p className="text-slate-600">
-                            <strong>Sekretaris PPM (POK):</strong> {prop.catatanAnggaranPok}
-                          </p>
-                        )}
-                        {!isReviewer && prop.disposisiDirekturCatatan && (
-                          <p className="text-slate-600">
-                            <strong>Disposisi Direktur:</strong> {prop.disposisiDirekturCatatan}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="p-3 rounded-lg bg-white border border-[#E2E8F0] space-y-1.5">
-                        <p className="font-bold text-[#0B1F4B]">
-                          {isReviewer ? 'Penilaian Saya' : 'Status 3 Pereviu Internal'}
-                        </p>
-                        {(!prop.reviews || prop.reviews.length === 0) ? (
-                          <p className="text-slate-500">
-                            Belum ada data evaluasi pereviu yang terbuka pada tahap ini.
-                          </p>
-                        ) : (
-                          prop.reviews.map((r) => (
-                            <div
-                              key={r.reviewerSlot}
-                              className="p-2 rounded bg-[#F4F7FB] border border-[#E2E8F0] space-y-0.5"
-                            >
-                              <div className="flex items-center justify-between font-mono text-[11px]">
-                                <span className="font-semibold text-[#0B1F4B]">
-                                  Pereviu #{r.reviewerSlot}
-                                  {r.reviewer?.namaLengkap ? ` (${r.reviewer.namaLengkap})` : ''}
-                                </span>
-                                <span>
-                                  {r.isLocked ? `Skor ${r.skorTotal ?? '-'}` : 'Draft'}
-                                </span>
-                              </div>
-                              {r.catatanPenilaian && (
-                                <p className="text-slate-600 text-[11px]">{r.catatanPenilaian}</p>
+                      return (
+                        <React.Fragment key={prop.id}>
+                          <tr className="hover:bg-[#FAF7F0] transition-colors align-middle">
+                            {/* Nomor & Skema */}
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <p className="font-mono font-bold text-[#161615]">
+                                {prop.nomorProposal || 'Belum Bernomor'}
+                              </p>
+                              <p className="text-[11px] text-[#4A4945] mt-0.5">
+                                {prop.jenisKegiatan === 'PENELITIAN' ? 'Penelitian' : 'PkM'}
+                              </p>
+                              {!isReviewer && prop.nomorDokumenAdministrasi && (
+                                <p className="font-mono text-[10px] font-semibold text-[#14532D] mt-0.5">
+                                  {prop.nomorDokumenAdministrasi}
+                                </p>
                               )}
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                            </td>
 
-      {/* 6. Referensi Jenis Kegiatan & Alur 6 Fase SOP (Disembunyikan di workspace terisolasi REVIEWER jika tidak perlu, atau tetap bersih) */}
-      {!isReviewer && (
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div
-            id="skema-widget"
-            className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4 scroll-mt-20"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-[#0B1F4B]">
-                Jenis Kegiatan SOP 28/PS/09/2026
-              </h2>
-              <button
-                type="button"
-                onClick={openGuidanceModal}
-                className="text-xs font-semibold text-[#1D5FD6] hover:underline cursor-pointer"
-              >
-                Buka Pedoman PDF
-              </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {KEGIATAN_SCHEMES.map((item) => (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() =>
-                    setJenisFilter((prev) => (prev === item.code ? null : item.code))
-                  }
-                  className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
-                    jenisFilter === item.code
-                      ? 'border-[#1D5FD6] bg-[#EFF6FF]/60'
-                      : 'border-[#E2E8F0] bg-[#F4F7FB]/50 hover:border-[#0B1F4B]/30'
-                  }`}
-                >
-                  <p className="font-mono text-[10px] font-bold text-[#1D5FD6] uppercase">
-                    {item.adminDocLabel}
-                  </p>
-                  <h3 className="text-xs font-bold text-[#0B1F4B] mt-1">{item.title}</h3>
-                  <p className="text-[11px] text-slate-600 mt-1">{item.focus}</p>
-                </button>
-              ))}
-            </div>
-          </div>
+                            {/* Judul & Pengusul */}
+                            <td className="py-3.5 px-4">
+                              <p className="text-xs sm:text-[13px] font-bold text-[#161615] leading-snug line-clamp-2">
+                                {prop.judul}
+                              </p>
+                              <p className="text-[11px] text-[#4A4945] mt-0.5">
+                                {isReviewer
+                                  ? 'Penelaahan Anonim'
+                                  : prop.pemohon?.namaLengkap || '-'}{' '}
+                                • {prop.prodi}
+                              </p>
+                            </td>
 
-          <div
-            id="linimasa-widget"
-            className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-3 scroll-mt-20"
-          >
-            <h2 className="text-sm font-bold text-[#0B1F4B]">
-              6 Fase &amp; SLA SOP 28/PS/09/2026
-            </h2>
-            <div className="space-y-2.5">
-              {TIMELINE_PHASES.map((phase) => (
-                <div
-                  key={phase.step}
-                  className="p-3 rounded-lg border border-[#E2E8F0] bg-[#F4F7FB]/50 text-xs flex items-start gap-3"
-                >
-                  <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-[#0B1F4B] text-white shrink-0">
-                    {phase.step}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-[#0B1F4B]">{phase.title}</span>
-                      <span className="font-mono text-[10px] font-semibold text-[#B45309] bg-[#FFFBEB] px-1.5 py-0.5 rounded">
-                        {phase.sla}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 mt-0.5">{phase.description}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
+                            {/* Tahap (Bar Tunggal Rapi, tanpa 6 kotak bertumpuk) */}
+                            {!isReviewer && (
+                              <td className="py-3.5 px-3 whitespace-nowrap">
+                                <div className="w-24 space-y-1">
+                                  <div className="flex items-center justify-between font-mono text-[10px] text-[#4A4945]">
+                                    <span className="font-bold text-[#161615]">
+                                      {prop.status === 'DIARSIPKAN'
+                                        ? 'Selesai'
+                                        : `Fase ${phaseIdx + 1}/6`}
+                                    </span>
+                                    <span>{progressPct}%</span>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-[#F6F3EB] border border-[#161615]/50 rounded-xs overflow-hidden">
+                                    <div
+                                      className={`h-full ${
+                                        prop.status === 'DIARSIPKAN'
+                                          ? 'bg-[#14532D]'
+                                          : 'bg-[#F3B72B]'
+                                      }`}
+                                      style={{ width: `${progressPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </td>
+                            )}
+
+                            {/* Status & SLA */}
+                            <td className="py-3.5 px-3 space-y-1">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${statusMeta.badgeClass}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotColor}`} />
+                                <span>{statusMeta.label}</span>
+                              </span>
+                              {slaBadge && (
+                                <p className="font-mono text-[10px] font-semibold text-[#78350F] whitespace-nowrap">
+                                  {slaBadge}
+                                </p>
+                              )}
+                            </td>
+
+                            {/* Tombol Aksi */}
+                            <td className="py-3.5 px-4 text-right">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenDocument(prop.id, 'proposal')}
+                                  className="px-2.5 py-1.5 rounded-md border border-[#161615] bg-white hover:bg-[#F6F3EB] text-[11px] font-semibold text-[#161615] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <FileText className="w-3.5 h-3.5" />
+                                  <span>{isReviewer ? 'PDF Anonim' : 'PDF'}</span>
+                                </button>
+
+                                {!isReviewer && prop.laporanAkhirUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenDocument(prop.id, 'report')}
+                                    className="px-2.5 py-1.5 rounded-md border border-[#161615] bg-[#DCEEE2] hover:bg-[#CBE5D4] text-[11px] font-semibold text-[#14532D] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <FileCheck2 className="w-3.5 h-3.5" />
+                                    <span>Laporan</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedDetailId(isExpanded ? null : prop.id)
+                                  }
+                                  className={`px-2.5 py-1.5 rounded-md border border-[#161615] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                                    isExpanded
+                                      ? 'bg-[#161615] text-white'
+                                      : 'bg-white hover:bg-[#F6F3EB] text-[#161615]'
+                                  }`}
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>{isExpanded ? 'Tutup' : 'Detail'}</span>
+                                </button>
+
+                                {renderRoleActionButton(prop)}
+                              </div>
+                            </td>
+                          </tr>
+
+                          {isExpanded && (
+                            <tr className="bg-[#FAF7F0]">
+                              <td
+                                colSpan={isReviewer ? 4 : 5}
+                                className="p-4 border-t border-[#161615]/15"
+                              >
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                                  <div className="p-3.5 rounded-lg bg-white border border-[#161615]/30 space-y-1.5">
+                                    <p className="font-bold text-[#161615]">
+                                      Ringkasan Tahapan &amp; Catatan
+                                    </p>
+                                    <p className="text-[#4A4945]">
+                                      <strong className="text-[#161615]">Izin Prinsip:</strong>{' '}
+                                      {prop.izinPrinsipAtasan ? 'Dikonfirmasi' : 'Belum'}{' '}
+                                      {prop.izinPrinsipNomor ? `(${prop.izinPrinsipNomor})` : ''}
+                                    </p>
+                                    {!isReviewer && prop.nomorNotaDinas && (
+                                      <p className="text-[#4A4945] font-mono">
+                                        <strong className="font-sans text-[#161615]">
+                                          Nota Dinas:
+                                        </strong>{' '}
+                                        {prop.nomorNotaDinas}
+                                      </p>
+                                    )}
+                                    {!isReviewer && prop.catatanKaprodi && (
+                                      <p className="text-[#4A4945]">
+                                        <strong className="text-[#161615]">Kaprodi:</strong>{' '}
+                                        {prop.catatanKaprodi}
+                                      </p>
+                                    )}
+                                    {!isReviewer && prop.catatanKelengkapan && (
+                                      <p className="text-[#4A4945]">
+                                        <strong className="text-[#161615]">Staf Data PPM:</strong>{' '}
+                                        {prop.catatanKelengkapan}
+                                      </p>
+                                    )}
+                                    {!isReviewer && prop.catatanAnggaranPok && (
+                                      <p className="text-[#4A4945]">
+                                        <strong className="text-[#161615]">Sekretaris PPM:</strong>{' '}
+                                        {prop.catatanAnggaranPok}
+                                      </p>
+                                    )}
+                                    {!isReviewer && prop.disposisiDirekturCatatan && (
+                                      <p className="text-[#4A4945]">
+                                        <strong className="text-[#161615]">
+                                          Disposisi Direktur:
+                                        </strong>{' '}
+                                        {prop.disposisiDirekturCatatan}
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  <div className="p-3.5 rounded-lg bg-white border border-[#161615]/30 space-y-2">
+                                    <p className="font-bold text-[#161615]">
+                                      {isReviewer ? 'Penilaian Saya' : 'Evaluasi Pereviu Internal'}
+                                    </p>
+                                    {!prop.reviews || prop.reviews.length === 0 ? (
+                                      <p className="text-[#4A4945]">
+                                        Belum ada data evaluasi pereviu pada tahap ini.
+                                      </p>
+                                    ) : (
+                                      <div className="space-y-1.5">
+                                        {prop.reviews.map((r) => (
+                                          <div
+                                            key={r.reviewerSlot}
+                                            className="p-2.5 rounded bg-[#FAF7F0] border border-[#161615]/20 space-y-0.5"
+                                          >
+                                            <div className="flex items-center justify-between font-mono text-[11px]">
+                                              <span className="font-bold text-[#161615]">
+                                                Pereviu #{r.reviewerSlot}
+                                                {r.reviewer?.namaLengkap
+                                                  ? ` (${r.reviewer.namaLengkap})`
+                                                  : ''}
+                                              </span>
+                                              <span className="font-bold text-[#161615]">
+                                                {r.isLocked ? `Skor ${r.skorTotal ?? '-'}` : 'Draft'}
+                                              </span>
+                                            </div>
+                                            {r.catatanPenilaian && (
+                                              <p className="text-[#4A4945] text-[11px]">
+                                                {r.catatanPenilaian}
+                                              </p>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
       )}
 
-      {/* Modal-Modal Aksi SOP 28/PS/09/2026 */}
+      {/* Modal-Modal Aksi */}
       <ProposalModal
         isOpen={isProposalModalOpen}
         onClose={() => setIsProposalModalOpen(false)}
@@ -1201,6 +1235,7 @@ function DashboardContent() {
       />
 
       <ValidateRipModal
+        key={`rip-${ripProposal?.id || 'none'}-${Boolean(ripProposal)}`}
         isOpen={Boolean(ripProposal)}
         proposal={ripProposal}
         onClose={() => setRipProposal(null)}
@@ -1230,7 +1265,7 @@ function DashboardContent() {
       />
 
       <AssignReviewersModal
-        key={`${assignProposal?.id || 'none'}-${Boolean(assignProposal)}`}
+        key={`assign-${assignProposal?.id || 'none'}-${Boolean(assignProposal)}`}
         isOpen={Boolean(assignProposal)}
         proposal={assignProposal}
         onClose={() => setAssignProposal(null)}
@@ -1238,7 +1273,7 @@ function DashboardContent() {
       />
 
       <ReviewModal
-        key={`${reviewProposal?.id || 'none'}-${Boolean(reviewProposal)}`}
+        key={`review-${reviewProposal?.id || 'none'}-${Boolean(reviewProposal)}`}
         isOpen={Boolean(reviewProposal)}
         proposal={reviewProposal}
         onClose={() => setReviewProposal(null)}
@@ -1246,6 +1281,7 @@ function DashboardContent() {
       />
 
       <NotaDinasModal
+        key={`nd-${notaDinasProposal?.id || 'none'}-${Boolean(notaDinasProposal)}`}
         isOpen={Boolean(notaDinasProposal)}
         proposal={notaDinasProposal}
         activeRole={activeRole}
@@ -1254,6 +1290,7 @@ function DashboardContent() {
       />
 
       <DisposisiDirekturModal
+        key={`disp-${disposisiProposal?.id || 'none'}-${Boolean(disposisiProposal)}`}
         isOpen={Boolean(disposisiProposal)}
         proposal={disposisiProposal}
         onClose={() => setDisposisiProposal(null)}
@@ -1261,6 +1298,7 @@ function DashboardContent() {
       />
 
       <DokumenAdminModal
+        key={`doc-${dokumenAdminProposal?.id || 'none'}-${Boolean(dokumenAdminProposal)}`}
         isOpen={Boolean(dokumenAdminProposal)}
         proposal={dokumenAdminProposal}
         activeRole={activeRole}

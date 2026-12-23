@@ -1,9 +1,18 @@
 'use client';
 
 import React, { useState } from 'react';
-import { AlertCircle, ClipboardList, X } from 'lucide-react';
+import { ClipboardList } from 'lucide-react';
 import type { SopProposalItem } from '@/types/proposal';
 import { apiUrl } from '@/lib/utils/basePath';
+import {
+  NB_BTN_DANGER,
+  NB_BTN_PRIMARY,
+  NB_BTN_SECONDARY,
+  NB_INPUT_CLASS,
+  NB_LABEL_CLASS,
+  NeoBrutalAlert,
+  NeoBrutalModal,
+} from '@/components/dashboard/ui/NeoBrutalModal';
 
 interface CoordinateReviewModalProps {
   isOpen: boolean;
@@ -62,153 +71,126 @@ export default function CoordinateReviewModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 bg-[#0B1F4B]/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
+    <NeoBrutalModal
+      isOpen={isOpen && Boolean(proposal)}
+      onClose={onClose}
+      title="Koordinasi & Pemeriksaan Hasil Reviu (Sekretaris PPM)"
+      subtitle="Rekap penilaian 3 Pereviu Internal untuk tindak lanjut Fase 4 atau revisi"
+      icon={<ClipboardList className="w-4 h-4" />}
+      maxWidthClass="max-w-2xl"
     >
-      <div className="bg-white rounded-xl max-w-2xl w-full border border-[#E2E8F0] shadow-2xl my-8 overflow-hidden">
-        <div className="h-[2px] w-full bg-gradient-to-r from-[#0B1F4B] via-[#C8962E] to-[#1D5FD6]" />
-        <div className="p-6">
-          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-            <div className="flex items-center gap-2">
-              <ClipboardList className="w-5 h-5 text-[#1D5FD6]" />
-              <h3 className="text-base font-bold text-[#0B1F4B]">
-                Koordinasi &amp; Pemeriksaan Hasil Reviu (Sekretaris PPM)
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1 rounded-lg text-slate-400 hover:text-[#0B1F4B] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+      {errorMessage && <NeoBrutalAlert tone="error">{errorMessage}</NeoBrutalAlert>}
 
-          {errorMessage && (
-            <div className="mt-3 p-3 bg-[#FFF1F2] border border-[#FECDD3] rounded-lg text-xs text-[#BE123C] flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
+      <div className="p-3.5 bg-[#FAF7F0] border-2 border-[#161615] rounded-lg text-xs space-y-1.5">
+        <div className="flex items-center justify-between font-mono">
+          <span className="font-bold text-[#161615]">
+            {proposal.nomorProposal || proposal.id}
+          </span>
+          <span className="font-extrabold px-2 py-0.5 rounded bg-[#F3B72B] border border-[#161615] text-[#161615]">
+            Rata-rata: {proposal.skorRataRata ?? '—'} / 100
+          </span>
+        </div>
+        <p className="font-bold text-[#161615]">{proposal.judul}</p>
+      </div>
 
-          <div className="mt-4 p-3.5 bg-[#F4F7FB] border border-[#E2E8F0] rounded-xl text-xs space-y-2">
-            <div className="flex items-center justify-between font-mono">
-              <span className="text-[#1D5FD6] font-semibold">
-                {proposal.nomorProposal || proposal.id}
+      {/* Ringkasan 3 Pereviu */}
+      <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+        {reviews.map((r) => (
+          <div
+            key={r.reviewerSlot}
+            className="p-3 rounded-lg border-2 border-[#161615] bg-white text-xs space-y-1"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-extrabold text-[#161615]">
+                Slot {r.reviewerSlot}: {r.reviewer?.namaLengkap || 'Pereviu Internal'}
               </span>
-              <span className="font-bold text-[#0B1F4B]">
-                Rata-rata: {proposal.skorRataRata ?? '—'} / 100
-              </span>
-            </div>
-            <p className="font-semibold text-[#0B1F4B]">{proposal.judul}</p>
-          </div>
-
-          {/* Ringkasan 3 Pereviu */}
-          <div className="mt-4 space-y-2 max-h-56 overflow-y-auto pr-1">
-            {reviews.map((r) => (
-              <div
-                key={r.reviewerSlot}
-                className="p-3 rounded-lg border border-[#E2E8F0] bg-white text-xs space-y-1"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[#0B1F4B]">
-                    Slot {r.reviewerSlot}: {r.reviewer?.namaLengkap || 'Pereviu Internal'}
+              <div className="flex items-center gap-2 font-mono text-[11px]">
+                <span className="font-bold text-[#161615]">Skor: {r.skorTotal ?? '—'}</span>
+                {r.rekomendasiHasil && (
+                  <span className="px-2 py-0.5 rounded bg-[#FAF7F0] border border-[#161615] font-bold">
+                    {r.rekomendasiHasil}
                   </span>
-                  <div className="flex items-center gap-2 font-mono text-[11px]">
-                    <span className="font-bold text-[#1D5FD6]">Skor: {r.skorTotal ?? '—'}</span>
-                    {r.rekomendasiHasil && (
-                      <span className="px-2 py-0.5 rounded bg-[#F4F7FB] border border-[#E2E8F0] font-semibold">
-                        {r.rekomendasiHasil}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                {r.catatanPenilaian && (
-                  <p className="text-slate-600 text-[11px]">{r.catatanPenilaian}</p>
                 )}
               </div>
-            ))}
+            </div>
+            {r.catatanPenilaian && (
+              <p className="text-[#4A4945] text-[11px]">{r.catatanPenilaian}</p>
+            )}
           </div>
-
-          <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setDecision('TERUSKAN_NOTA_DINAS')}
-                className={`p-2.5 rounded-xl border text-left text-xs cursor-pointer ${
-                  decision === 'TERUSKAN_NOTA_DINAS'
-                    ? 'border-[#0F766E] bg-[#ECFDF5] text-[#0F766E]'
-                    : 'border-[#E2E8F0] bg-white text-slate-600'
-                }`}
-              >
-                <span className="font-bold block">Teruskan ke Nota Dinas</span>
-                <span className="block text-[10px] mt-0.5">
-                  Lanjut Fase 4 Admin Umum PPM
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDecision('MINTA_REVISI_PEMOHON')}
-                className={`p-2.5 rounded-xl border text-left text-xs cursor-pointer ${
-                  decision === 'MINTA_REVISI_PEMOHON'
-                    ? 'border-[#B45309] bg-[#FFFBEB] text-[#B45309]'
-                    : 'border-[#E2E8F0] bg-white text-slate-600'
-                }`}
-              >
-                <span className="font-bold block">Minta Revisi Pemohon</span>
-                <span className="block text-[10px] mt-0.5">SLA perbaikan 3 hari</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDecision('TOLAK')}
-                className={`p-2.5 rounded-xl border text-left text-xs cursor-pointer ${
-                  decision === 'TOLAK'
-                    ? 'border-[#BE123C] bg-[#FFF1F2] text-[#BE123C]'
-                    : 'border-[#E2E8F0] bg-white text-slate-600'
-                }`}
-              >
-                <span className="font-bold block">Tolak Proposal</span>
-                <span className="block text-[10px] mt-0.5">Tidak lolos evaluasi</span>
-              </button>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#0B1F4B] mb-1">
-                Catatan Koordinasi Hasil Reviu
-              </label>
-              <textarea
-                rows={2}
-                className="w-full text-xs rounded-lg border border-[#E2E8F0] py-2 px-3 bg-white"
-                placeholder="Ringkasan tindak lanjut hasil reviu..."
-                value={catatan}
-                onChange={(e) => setCatatan(e.target.value)}
-              />
-            </div>
-
-            <div className="pt-2 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={isLoading}
-                className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] text-xs font-semibold text-slate-700 hover:bg-[#F4F7FB] cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="px-4 py-2 rounded-lg bg-[#0B1F4B] hover:bg-[#1D5FD6] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {isLoading ? 'Menyimpan...' : 'Simpan Keputusan Koordinasi'}
-              </button>
-            </div>
-          </form>
-        </div>
+        ))}
       </div>
-    </div>
+
+      <form className="space-y-4" onSubmit={handleSubmit}>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setDecision('TERUSKAN_NOTA_DINAS')}
+            className={`p-3 rounded-lg border-2 border-[#161615] text-left text-xs transition-all cursor-pointer ${
+              decision === 'TERUSKAN_NOTA_DINAS'
+                ? 'bg-[#DCEEE2] text-[#14532D] shadow-[3px_3px_0px_#161615]'
+                : 'bg-white text-[#4A4945] hover:bg-[#FAF7F0]'
+            }`}
+          >
+            <span className="font-extrabold block">Teruskan ke Nota Dinas</span>
+            <span className="block text-[10px] mt-0.5">Lanjut Fase 4 Admin Umum PPM</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDecision('MINTA_REVISI_PEMOHON')}
+            className={`p-3 rounded-lg border-2 border-[#161615] text-left text-xs transition-all cursor-pointer ${
+              decision === 'MINTA_REVISI_PEMOHON'
+                ? 'bg-[#FEF3C7] text-[#78350F] shadow-[3px_3px_0px_#161615]'
+                : 'bg-white text-[#4A4945] hover:bg-[#FAF7F0]'
+            }`}
+          >
+            <span className="font-extrabold block">Minta Revisi Pemohon</span>
+            <span className="block text-[10px] mt-0.5">SLA perbaikan 3 hari</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDecision('TOLAK')}
+            className={`p-3 rounded-lg border-2 border-[#161615] text-left text-xs transition-all cursor-pointer ${
+              decision === 'TOLAK'
+                ? 'bg-[#FCE4E4] text-[#991B1B] shadow-[3px_3px_0px_#161615]'
+                : 'bg-white text-[#4A4945] hover:bg-[#FAF7F0]'
+            }`}
+          >
+            <span className="font-extrabold block">Tolak Proposal</span>
+            <span className="block text-[10px] mt-0.5">Tidak lolos evaluasi</span>
+          </button>
+        </div>
+
+        <div>
+          <label className={NB_LABEL_CLASS}>Catatan Koordinasi Hasil Reviu</label>
+          <textarea
+            rows={2}
+            className={NB_INPUT_CLASS}
+            placeholder="Ringkasan tindak lanjut hasil reviu..."
+            value={catatan}
+            onChange={(e) => setCatatan(e.target.value)}
+          />
+        </div>
+
+        <div className="pt-3 border-t-2 border-[#161615] flex justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isLoading}
+            className={NB_BTN_SECONDARY}
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            disabled={isLoading}
+            className={decision === 'TOLAK' ? NB_BTN_DANGER : NB_BTN_PRIMARY}
+          >
+            {isLoading ? 'Menyimpan...' : 'Simpan Keputusan Koordinasi'}
+          </button>
+        </div>
+      </form>
+    </NeoBrutalModal>
   );
 }
