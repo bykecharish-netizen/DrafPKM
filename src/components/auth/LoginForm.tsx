@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, AlertTriangle, Clock, KeyRound, X, ArrowLeft } from 'lucide-react';
@@ -377,9 +378,12 @@ export default function LoginForm({
 
         <section className="animate-gateway-delay-1 bg-white border-2 border-[#161615] rounded-xl p-6 sm:p-8 shadow-[6px_6px_0px_#161615] space-y-6">
           <div className="flex items-center gap-3 pb-4 border-b-2 border-[#161615]">
-            <img
+            <Image
               src={withBasePath('/images/logo-poltekssn.png')}
               alt="Logo Resmi Poltek SSN"
+              width={44}
+              height={44}
+              preload
               className="w-11 h-11 object-contain shrink-0"
             />
             <div className="min-w-0">

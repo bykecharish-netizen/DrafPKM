@@ -30,7 +30,7 @@ Sistem **secara sengaja tidak menerapkan penguncian akun global (`global account
 
 ## 2. Kebijakan & Penyimpanan Kata Sandi Modern (`v5.0.0-6.2.1` s.d. `6.2.8`)
 
-- **Panjang Minimum & Maksimum (`6.2.1`)**: Minimal **8 karakter** (UI merekomendasikan *passphrase* **15+ karakter**), maksimal **128 karakter**.
+- **Panjang Minimum & Maksimum (`6.2.1`)**: Minimal **12 karakter** (UI merekomendasikan *passphrase* **15+ karakter**), maksimal **128 karakter**.
 - **Ganti Kata Sandi Mandiri (`6.2.2`, `6.2.3`)**: Seluruh pengguna terautentikasi dapat mengganti kata sandi melalui `POST /api/auth/change-password` dengan verifikasi wajib `currentPassword` + `newPassword` di server.
 - **Daftar Kata Sandi Umum (`6.2.4`)**: Modul lokal `src/lib/security/password-policy.ts` memuat lebih dari **3.000 kata sandi paling umum** (`>= 8` karakter) dan menolak penggunaan kata sandi yang cocok dengan daftar tersebut maupun yang mengandung NIP/bagian lokal email pengguna.
 - **Tanpa Pembatasan Komposisi Karakter (`6.2.5`)**: Tidak ada kewajiban huruf kapital, angka, atau simbol; seluruh karakter UTF-8 dan spasi diizinkan penuh (mendukung *passphrase* alami seperti `"kampus siber aman selalu"`).
@@ -51,8 +51,9 @@ Sistem **secara sengaja tidak menerapkan penguncian akun global (`global account
 
 - **Verifikasi Sesi di Backend Tepercaya (`7.2.1`)**: Seluruh rute terproteksi memverifikasi cookie sesi langsung ke tabel `sessions` PostgreSQL (tidak pernah mempercayai `localStorage` atau klaim klien).
 - **Token Dinamis CSPRNG 256-bit (`7.2.2`, `7.2.3`)**: Token sesi dibangkitkan dengan `crypto.randomBytes(32).toString('base64url')` (256-bit entropi $\ge$ 128-bit), hanya hash SHA-256 yang disimpan di database, dan dikirim lewat cookie `HttpOnly`, `SameSite=Lax`, `Path=/`:
-  - **Production (`NODE_ENV === 'production'`)**: nama cookie `__Host-session` dengan `Secure: true` dan tanpa atribut `Domain`.
-  - **Localhost / Development**: nama cookie `pkm_session` dengan `Secure: false` agar kompatibel dengan `http://localhost`.
+  - **Production root (`/`)**: nama cookie `__Host-session` dengan `Secure: true`, `Path=/`, dan tanpa atribut `Domain`.
+  - **Production shared-domain subpath (mis. `https://si-ppm.web.id/kelompok_1`)**: nama cookie `__Secure-pkm_session` dengan `Secure: true`, `Path=/kelompok_1`, dan tanpa atribut `Domain` agar cookie terisolasi dari subfolder kelompok lain dan tetap patuh aturan browser (RFC 6265bis melarang prefix `__Host-` memakai `Path` selain `/`).
+  - **Localhost / Development**: nama cookie `pkm_session` dengan `Secure: false` dan `Path=NEXT_PUBLIC_BASE_PATH || '/'` agar kompatibel dengan `http://localhost:3000`.
 - **Regenerasi Sesi (`7.2.4`)**: Token sesi baru diterbitkan dan token sesi lama segera dicabut di server pada setiap proses **login**, **aktivasi**, **ganti peran**, dan **ganti kata sandi** (ganti kata sandi juga memutus seluruh sesi lain milik akun tersebut).
 - **Penghentian Sesi Menyeluruh (`7.4.1`, `7.4.2`)**:
   - `POST /api/auth/logout` menghapus baris sesi di database dan menghapus seluruh cookie sesi; percobaan *replay* token lama langsung ditolak `401 Unauthorized`.

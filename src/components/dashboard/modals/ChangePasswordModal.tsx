@@ -31,7 +31,7 @@ export default function ChangePasswordModal({
 
   if (!isOpen) return null;
 
-  const hasMinLength = newPassword.length >= 8;
+  const hasMinLength = newPassword.length >= 12;
   const hasRecommendedLength = newPassword.length >= 15;
   const passwordsMatch = confirmPassword.length > 0 && newPassword === confirmPassword;
   const passwordsMismatch = confirmPassword.length > 0 && newPassword !== confirmPassword;
@@ -51,8 +51,8 @@ export default function ChangePasswordModal({
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    if (newPassword.length < 8) {
-      setErrorMessage('Kata sandi baru minimal 8 karakter (disarankan 15+ karakter).');
+    if (newPassword.length < 12) {
+      setErrorMessage('Kata sandi baru minimal 12 karakter (disarankan 15+ karakter).');
       return;
     }
 
@@ -208,7 +208,7 @@ export default function ChangePasswordModal({
                 type={showNew ? 'text' : 'password'}
                 required
                 autoComplete="new-password"
-                placeholder="Min. 8 karakter (disarankan frasa 15+ karakter)"
+                placeholder="Min. 12 karakter (disarankan frasa 15+ karakter)"
                 className={`${INPUT_CLASS} pr-10`}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
@@ -255,7 +255,7 @@ export default function ChangePasswordModal({
               <span>
                 {hasRecommendedLength
                   ? '15+ karakter (disarankan)'
-                  : 'Min. 8 karakter (bebas spasi/UTF-8)'}
+                  : 'Min. 12 karakter (bebas spasi/UTF-8)'}
               </span>
             </span>
             <span

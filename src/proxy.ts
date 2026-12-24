@@ -80,6 +80,7 @@ export function proxy(request: NextRequest) {
 
   const sessionToken =
     request.cookies.get('__Host-session')?.value ||
+    request.cookies.get('__Secure-pkm_session')?.value ||
     request.cookies.get('pkm_session')?.value ||
     request.cookies.get('__Secure-session_token')?.value ||
     request.cookies.get('session_token')?.value;
@@ -204,6 +205,7 @@ export function proxy(request: NextRequest) {
       normalizedPath.startsWith('/api/proposals') ||
       normalizedPath.startsWith('/api/reviews') ||
       normalizedPath.startsWith('/api/users') ||
+      normalizedPath.startsWith('/api/directory') ||
       normalizedPath.startsWith('/api/admin') ||
       normalizedPath.startsWith('/api/auth/switch-role') ||
       normalizedPath.startsWith('/api/auth/change-password') ||
@@ -237,6 +239,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|images/|public/).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|robots\\.txt|images/|docs/|public/|.*\\.(?:ico|png|jpg|jpeg|svg|webp|gif|css|js|map|woff2?|ttf|eot)$).*)',
   ],
 };

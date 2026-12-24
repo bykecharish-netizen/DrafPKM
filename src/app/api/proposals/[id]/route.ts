@@ -136,6 +136,12 @@ export async function PATCH(
         ...(formData.get('kelompokKeilmuan')
           ? { kelompokKeilmuan: String(formData.get('kelompokKeilmuan')) }
           : {}),
+        ...(formData.get('lokasiMitra')
+          ? { lokasiMitra: String(formData.get('lokasiMitra')) }
+          : {}),
+        ...(formData.get('ringkasanDasar')
+          ? { ringkasanDasar: String(formData.get('ringkasanDasar')) }
+          : {}),
         ...(formData.get('izinPrinsipAtasan') !== null
           ? { izinPrinsipAtasan: String(formData.get('izinPrinsipAtasan')) === 'true' }
           : {}),
@@ -174,6 +180,46 @@ export async function PATCH(
   }
 
   const data = parsed.data;
+
+  // Wajib konfirmasi izin prinsip atasan saat mengirim draf ke Kaprodi
+  if (
+    data.submit &&
+    proposal.status === ProposalStatus.DRAFT &&
+    !(data.izinPrinsipAtasan ?? proposal.izinPrinsipAtasan)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Konfirmasi izin prinsip atasan langsung wajib disetujui sebelum mengajukan draf ke Kaprodi.',
+      },
+      { status: 400, headers: NO_CACHE_HEADERS }
+    );
+  }
+
+  let validatedMembers: Array<{ userId: string; peranTim: string }> | undefined;
+  if (data.anggota !== undefined) {
+    validatedMembers = Array.from(
+      new Map(
+        data.anggota
+          .filter((m) => m.userId !== user.id)
+          .map((m) => [m.userId, { userId: m.userId, peranTim: sanitizePlainText(m.peranTim) }])
+      ).values()
+    );
+    if (validatedMembers.length > 0) {
+      const ids = validatedMembers.map((m) => m.userId);
+      const foundUsers = await prisma.user.findMany({
+        where: { id: { in: ids }, isActive: true },
+        select: { id: true },
+      });
+      if (foundUsers.length !== ids.length) {
+        return NextResponse.json(
+          { error: 'Salah satu anggota tim tidak terdaftar atau tidak aktif' },
+          { status: 400, headers: NO_CACHE_HEADERS }
+        );
+      }
+    }
+  }
+
   const now = new Date();
   let nextStatus = proposal.status;
   let nextFase = proposal.fase;
@@ -213,6 +259,21 @@ export async function PATCH(
       });
     }
 
+    if (validatedMembers !== undefined) {
+      await tx.proposalMember.deleteMany({
+        where: { proposalId: proposal.id },
+      });
+      if (validatedMembers.length > 0) {
+        await tx.proposalMember.createMany({
+          data: validatedMembers.map((m) => ({
+            proposalId: proposal.id,
+            userId: m.userId,
+            peranTim: m.peranTim,
+          })),
+        });
+      }
+    }
+
     return tx.proposal.update({
       where: { id: proposal.id },
       data: {
@@ -221,6 +282,12 @@ export async function PATCH(
         ...(data.skema ? { skema: sanitizePlainText(data.skema) } : {}),
         ...(data.kelompokKeilmuan
           ? { kelompokKeilmuan: sanitizePlainText(data.kelompokKeilmuan) }
+          : {}),
+        ...(data.lokasiMitra !== undefined
+          ? { lokasiMitra: sanitizePlainText(data.lokasiMitra) }
+          : {}),
+        ...(data.ringkasanDasar !== undefined
+          ? { ringkasanDasar: sanitizePlainText(data.ringkasanDasar) }
           : {}),
         ...(data.izinPrinsipAtasan !== undefined
           ? { izinPrinsipAtasan: data.izinPrinsipAtasan }

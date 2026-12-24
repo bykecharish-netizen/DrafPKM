@@ -33,12 +33,30 @@ export const createProposalSchema = z
     }),
     skema: z.string().trim().min(2).max(150).optional(),
     kelompokKeilmuan: z.string().trim().min(2).max(150).optional(),
-    izinPrinsipAtasan: z.literal(true, {
-      message: 'Konfirmasi izin prinsip atasan langsung wajib disetujui',
-    }),
+    lokasiMitra: z.string().trim().min(2).max(200).optional(),
+    ringkasanDasar: z.string().trim().max(2500).optional(),
+    clonedFromProposalId: z.string().uuid('ID proposal sumber tidak valid').optional(),
+    izinPrinsipAtasan: z.boolean().default(false),
     izinPrinsipNomor: z.string().trim().min(2).max(100).optional(),
     isDraft: z.boolean().optional().default(false),
     anggota: z.array(proposalMemberInputSchema).max(10).optional().default([]),
+  })
+  .strict()
+  .refine((data) => data.isDraft || data.izinPrinsipAtasan === true, {
+    message: 'Konfirmasi izin prinsip atasan langsung wajib disetujui sebelum mengajukan proposal',
+    path: ['izinPrinsipAtasan'],
+  });
+
+export const cloneProposalSchema = z
+  .object({
+    sourceProposalId: z.string().uuid('ID proposal sumber harus berformat UUID'),
+  })
+  .strict();
+
+export const pegawaiDirectoryQuerySchema = z
+  .object({
+    q: z.string().trim().max(80).optional().default(''),
+    limit: z.coerce.number().int().min(1).max(20).optional().default(20),
   })
   .strict();
 
@@ -48,6 +66,8 @@ export const updateProposalSchema = z
     jenisKegiatan: z.nativeEnum(JenisKegiatan).optional(),
     skema: z.string().trim().min(2).max(150).optional(),
     kelompokKeilmuan: z.string().trim().min(2).max(150).optional(),
+    lokasiMitra: z.string().trim().min(2).max(200).optional(),
+    ringkasanDasar: z.string().trim().max(2500).optional(),
     izinPrinsipAtasan: z.boolean().optional(),
     izinPrinsipNomor: z.string().trim().min(2).max(100).optional(),
     catatanRevisi: z.string().trim().max(1500).optional(),
@@ -177,9 +197,19 @@ export const userSelfUpdateSchema = z
     noHp: z
       .string()
       .trim()
-      .regex(/^(08|\+628|628)[0-9]{8,12}$/, 'Format nomor HP tidak valid'),
+      .regex(/^(08|\+628|628)[0-9]{8,12}$/, 'Format nomor HP tidak valid')
+      .optional(),
+    kelompokKeilmuan: z
+      .string()
+      .trim()
+      .min(2, 'Kelompok keilmuan minimal 2 karakter')
+      .max(150, 'Kelompok keilmuan maksimal 150 karakter')
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((data) => data.noHp !== undefined || data.kelompokKeilmuan !== undefined, {
+    message: 'Minimal satu field non-kritis (noHp atau kelompokKeilmuan) wajib diisi.',
+  });
 
 export const adminRoleAssignmentSchema = z
   .object({
@@ -218,6 +248,17 @@ export interface SanitizedProposalOutput {
   status: ProposalStatus;
   prodi: string;
   kelompokKeilmuan: string | null;
+  lokasiMitra: string | null;
+  ringkasanDasar: string | null;
+  clonedFromProposalId: string | null;
+  snapshotNama: string | null;
+  snapshotGelar: string | null;
+  snapshotNip: string | null;
+  snapshotEmail: string | null;
+  snapshotJabatan: string | null;
+  snapshotProdi: string | null;
+  snapshotKelompokKeilmuan: string | null;
+  snapshotNoHp: string | null;
   fileUrl: string;
   laporanAkhirUrl: string | null;
   izinPrinsipAtasan: boolean;
@@ -259,6 +300,7 @@ export interface SanitizedProposalOutput {
     email?: string;
     gelar?: string | null;
     jabatan?: string | null;
+    prodi?: string | null;
   } | null;
   members?: Array<{
     id: string;
@@ -268,6 +310,7 @@ export interface SanitizedProposalOutput {
       namaLengkap: string;
       gelar?: string | null;
       nip?: string;
+      prodi?: string | null;
     };
   }>;
   reviews?: Array<{
@@ -321,6 +364,7 @@ export interface ProposalDtoMemberInput {
     namaLengkap: string;
     gelar?: string | null;
     nip?: string;
+    prodi?: string | null;
   } | null;
 }
 
@@ -357,6 +401,17 @@ export interface ProposalDtoInput {
   status: ProposalStatus | string;
   prodi: string;
   kelompokKeilmuan?: string | null;
+  lokasiMitra?: string | null;
+  ringkasanDasar?: string | null;
+  clonedFromProposalId?: string | null;
+  snapshotNama?: string | null;
+  snapshotGelar?: string | null;
+  snapshotNip?: string | null;
+  snapshotEmail?: string | null;
+  snapshotJabatan?: string | null;
+  snapshotProdi?: string | null;
+  snapshotKelompokKeilmuan?: string | null;
+  snapshotNoHp?: string | null;
   fileUrl: string;
   sanitizedFileUrl?: string | null;
   laporanAkhirUrl?: string | null;
@@ -399,6 +454,7 @@ export interface ProposalDtoInput {
     email?: string;
     gelar?: string | null;
     jabatan?: string | null;
+    prodi?: string | null;
   } | null;
   members?: ProposalDtoMemberInput[];
   reviews?: ProposalDtoReviewInput[];
@@ -425,11 +481,12 @@ export function sanitizeProposalDto(
         id: isBlindReview ? undefined : proposal.pemohon.id,
         namaLengkap: isBlindReview
           ? '[PENELAAHAN ANONIM]'
-          : proposal.pemohon.namaLengkap,
-        nip: isBlindReview ? undefined : proposal.pemohon.nip,
-        email: isBlindReview ? undefined : proposal.pemohon.email,
-        gelar: isBlindReview ? null : proposal.pemohon.gelar ?? null,
-        jabatan: isBlindReview ? null : proposal.pemohon.jabatan ?? null,
+          : proposal.snapshotNama || proposal.pemohon.namaLengkap,
+        nip: isBlindReview ? undefined : proposal.snapshotNip || proposal.pemohon.nip,
+        email: isBlindReview ? undefined : proposal.snapshotEmail || proposal.pemohon.email,
+        gelar: isBlindReview ? null : proposal.snapshotGelar ?? proposal.pemohon.gelar ?? null,
+        jabatan: isBlindReview ? null : proposal.snapshotJabatan ?? proposal.pemohon.jabatan ?? null,
+        prodi: isBlindReview ? null : proposal.snapshotProdi ?? proposal.pemohon.prodi ?? proposal.prodi,
       }
     : null;
 
@@ -445,6 +502,7 @@ export function sanitizeProposalDto(
                 namaLengkap: m.user.namaLengkap,
                 gelar: m.user.gelar ?? null,
                 nip: m.user.nip,
+                prodi: m.user.prodi ?? null,
               }
             : undefined,
         }))
@@ -537,6 +595,19 @@ export function sanitizeProposalDto(
     status: proposal.status as ProposalStatus,
     prodi: proposal.prodi,
     kelompokKeilmuan: proposal.kelompokKeilmuan ?? null,
+    lokasiMitra: isBlindReview ? null : proposal.lokasiMitra ?? null,
+    ringkasanDasar: proposal.ringkasanDasar ?? null,
+    clonedFromProposalId: isBlindReview ? null : proposal.clonedFromProposalId ?? null,
+    snapshotNama: isBlindReview ? null : proposal.snapshotNama ?? proposal.pemohon?.namaLengkap ?? null,
+    snapshotGelar: isBlindReview ? null : proposal.snapshotGelar ?? proposal.pemohon?.gelar ?? null,
+    snapshotNip: isBlindReview ? null : proposal.snapshotNip ?? proposal.pemohon?.nip ?? null,
+    snapshotEmail: isBlindReview ? null : proposal.snapshotEmail ?? proposal.pemohon?.email ?? null,
+    snapshotJabatan: isBlindReview ? null : proposal.snapshotJabatan ?? proposal.pemohon?.jabatan ?? null,
+    snapshotProdi: isBlindReview ? null : proposal.snapshotProdi ?? proposal.prodi,
+    snapshotKelompokKeilmuan: isBlindReview
+      ? null
+      : proposal.snapshotKelompokKeilmuan ?? proposal.kelompokKeilmuan ?? null,
+    snapshotNoHp: isBlindReview ? null : proposal.snapshotNoHp ?? null,
     fileUrl: effectiveFileUrl,
     laporanAkhirUrl: isBlindReview ? null : proposal.laporanAkhirUrl ?? null,
     izinPrinsipAtasan: Boolean(proposal.izinPrinsipAtasan),

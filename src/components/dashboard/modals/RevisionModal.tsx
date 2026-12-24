@@ -103,6 +103,40 @@ export default function RevisionModal({
           </span>
         </div>
         <p className="font-bold text-[#161615]">{proposal.judul}</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-[#4A4945] pt-1 border-t border-[#161615]/15">
+          <span>
+            Pengusul:{' '}
+            <strong className="text-[#161615]">
+              {proposal.snapshotNama || proposal.pemohon?.namaLengkap || '-'}
+            </strong>
+          </span>
+          <span>
+            NIP:{' '}
+            <strong className="font-mono text-[#161615]">
+              {proposal.snapshotNip || proposal.pemohon?.nip || '-'}
+            </strong>
+          </span>
+          <span>
+            Prodi / Unit:{' '}
+            <strong className="text-[#161615]">
+              {proposal.snapshotProdi || proposal.prodi}
+            </strong>
+          </span>
+          <span>
+            Kegiatan:{' '}
+            <strong className="text-[#161615]">
+              {proposal.jenisKegiatan === 'PENELITIAN' ? 'Penelitian' : 'PkM'}
+            </strong>
+          </span>
+          {proposal.members && proposal.members.length > 0 && (
+            <span className="sm:col-span-2">
+              Anggota Tim:{' '}
+              <strong className="text-[#161615]">
+                {proposal.members.map((m) => m.user?.namaLengkap || '-').join(', ')}
+              </strong>
+            </span>
+          )}
+        </div>
         {slaInfo && (
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#FEF3C7] border border-[#161615] text-[#78350F] font-mono text-[11px] font-bold">
             <Clock className="w-3.5 h-3.5" />

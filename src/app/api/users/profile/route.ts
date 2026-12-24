@@ -3,6 +3,8 @@ import { prisma } from '@/lib/db/prisma';
 import { requireAuth } from '@/lib/rbac/requireRole';
 import { userSelfUpdateSchema } from '@/lib/rbac/dto';
 import { NO_CACHE_HEADERS } from '@/lib/rbac/proposalHelpers';
+import { KELOMPOK_KEILMUAN_OPTIONS } from '@/services/profileService';
+import { sanitizePlainText } from '@/lib/security/sanitization';
 import { logAuditEvent } from '@/lib/security/audit';
 
 export async function GET(request: NextRequest) {
@@ -78,6 +80,10 @@ export async function PATCH(request: NextRequest) {
       obj.noHp = obj.no_hp;
       delete obj.no_hp;
     }
+    if (obj.kelompokKeilmuan === undefined && typeof obj.kelompok_keilmuan === 'string') {
+      obj.kelompokKeilmuan = obj.kelompok_keilmuan;
+      delete obj.kelompok_keilmuan;
+    }
   }
 
   const parsed = userSelfUpdateSchema.safeParse(body);
@@ -86,15 +92,34 @@ export async function PATCH(request: NextRequest) {
       {
         error:
           parsed.error.issues[0]?.message ||
-          'Hanya atribut noHp yang diizinkan diperbarui secara mandiri.',
+          'Hanya atribut non-kritis (noHp atau kelompokKeilmuan) yang diizinkan diperbarui.',
       },
       { status: 400, headers: NO_CACHE_HEADERS }
     );
   }
 
+  const updateData: { noHp?: string; kelompokKeilmuan?: string } = {};
+  const updatedFields: string[] = [];
+
+  if (parsed.data.noHp !== undefined) {
+    updateData.noHp = parsed.data.noHp;
+    updatedFields.push('noHp');
+  }
+  if (parsed.data.kelompokKeilmuan !== undefined) {
+    const cleanKelompok = sanitizePlainText(parsed.data.kelompokKeilmuan);
+    if (!KELOMPOK_KEILMUAN_OPTIONS.includes(cleanKelompok as (typeof KELOMPOK_KEILMUAN_OPTIONS)[number])) {
+      return NextResponse.json(
+        { error: 'Pilihan kelompok keilmuan tidak sesuai daftar resmi Poltek SSN.' },
+        { status: 400, headers: NO_CACHE_HEADERS }
+      );
+    }
+    updateData.kelompokKeilmuan = cleanKelompok;
+    updatedFields.push('kelompokKeilmuan');
+  }
+
   const updated = await prisma.user.update({
     where: { id: user.id },
-    data: { noHp: parsed.data.noHp },
+    data: updateData,
     select: {
       id: true,
       nip: true,
@@ -116,14 +141,14 @@ export async function PATCH(request: NextRequest) {
     action: 'USER_PROFILE_UPDATED',
     targetType: 'USER',
     targetId: user.id,
-    metadata: { updatedFields: ['noHp'] },
+    metadata: { updatedFields },
     ipAddress: clientIp,
   });
 
   return NextResponse.json(
     {
       success: true,
-      message: 'Nomor HP berhasil diperbarui.',
+      message: 'Profil kontak & keilmuan berhasil diperbarui.',
       data: updated,
     },
     { status: 200, headers: NO_CACHE_HEADERS }

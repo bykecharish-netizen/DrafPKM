@@ -18,6 +18,7 @@ import {
   getProposalStatusMeta,
   type SopProposalItem,
 } from '@/types/proposal';
+import ProfileModal from '@/components/dashboard/modals/ProfileModal';
 import ProposalModal from '@/components/dashboard/modals/ProposalModal';
 import RevisionModal from '@/components/dashboard/modals/RevisionModal';
 import ValidateRipModal from '@/components/dashboard/modals/ValidateRipModal';
@@ -38,11 +39,13 @@ import {
   Clock,
   Eye,
   FileCheck2,
+  FileDown,
   FileText,
   FolderOpen,
   Plus,
   RefreshCw,
   Search,
+  UserCog,
   X,
 } from 'lucide-react';
 
@@ -123,6 +126,7 @@ function DashboardContent() {
     setUrgentBadgeCount,
     setNotifications,
     clearWorkspaceCache,
+    consumePrefetchedProposals,
   } = useDashboardWorkspace();
 
   const [activeTab, setActiveTab] = useState<FilterTab>('ALL');
@@ -141,6 +145,7 @@ function DashboardContent() {
 
   // State modal aksi
   const [isProposalModalOpen, setIsProposalModalOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [revisionProposal, setRevisionProposal] = useState<SopProposalItem | null>(null);
   const [ripProposal, setRipProposal] = useState<SopProposalItem | null>(null);
   const [completenessModalState, setCompletenessModalState] = useState<{
@@ -230,6 +235,23 @@ function DashboardContent() {
     let cancelled = false;
     async function loadInitialProposals() {
       try {
+        const prefetched = await consumePrefetchedProposals();
+        if (prefetched) {
+          if (
+            !cancelled &&
+            handleAuthHttpStatus(prefetched.status, prefetched.data, {
+              clearCache: clearWorkspaceCache,
+              refreshUser,
+            })
+          ) {
+            return;
+          }
+          if (!cancelled && prefetched.status >= 200 && prefetched.status < 300 && prefetched.data?.success) {
+            applyLoadedProposals(prefetched.data.data || []);
+            return;
+          }
+        }
+
         const res = await fetch(apiUrl('/api/proposals'), {
           credentials: 'same-origin',
           cache: 'no-store',
@@ -255,7 +277,7 @@ function DashboardContent() {
     return () => {
       cancelled = true;
     };
-  }, [user, applyLoadedProposals, clearWorkspaceCache, refreshUser]);
+  }, [user, applyLoadedProposals, clearWorkspaceCache, refreshUser, consumePrefetchedProposals]);
 
   const handleActionSuccess = (message?: string) => {
     if (message) showToast(message);
@@ -721,14 +743,24 @@ function DashboardContent() {
           )}
 
           {activeRole === 'PEMOHON' && !isMonitoringView && !isUserMgmtView && (
-            <button
-              type="button"
-              onClick={() => setIsProposalModalOpen(true)}
-              className="px-4 py-2 rounded-md border-2 border-[#161615] bg-[#E04F16] hover:bg-[#C94310] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-[3px_3px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Ajukan Proposal Baru</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setIsProfileModalOpen(true)}
+                className="px-3.5 py-2 rounded-md border-2 border-[#161615] bg-white hover:bg-[#F6F3EB] text-[#161615] text-xs font-bold inline-flex items-center gap-1.5 shadow-[2px_2px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer whitespace-nowrap"
+              >
+                <UserCog className="w-4 h-4" />
+                <span>Profil Saya</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsProposalModalOpen(true)}
+                className="px-4 py-2 rounded-md border-2 border-[#161615] bg-[#E04F16] hover:bg-[#C94310] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-[3px_3px_0px_#161615] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Ajukan Proposal Baru</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -1086,6 +1118,17 @@ function DashboardContent() {
                                   <span>{isReviewer ? 'PDF Anonim' : 'PDF'}</span>
                                 </button>
 
+                                {!isReviewer && (
+                                  <a
+                                    href={apiUrl(`/api/proposals/${prop.id}/summary-sheet`)}
+                                    className="px-2.5 py-1.5 rounded-md border border-[#161615] bg-[#FEF3C7] hover:bg-[#FDE68A] text-[11px] font-semibold text-[#78350F] inline-flex items-center gap-1"
+                                    title="Unduh Lembar Pengesahan Otomatis (PDF)"
+                                  >
+                                    <FileDown className="w-3.5 h-3.5" />
+                                    <span>Pengesahan</span>
+                                  </a>
+                                )}
+
                                 {!isReviewer && prop.laporanAkhirUrl && (
                                   <button
                                     type="button"
@@ -1133,6 +1176,39 @@ function DashboardContent() {
                                       {prop.izinPrinsipAtasan ? 'Dikonfirmasi' : 'Belum'}{' '}
                                       {prop.izinPrinsipNomor ? `(${prop.izinPrinsipNomor})` : ''}
                                     </p>
+                                    {!isReviewer && prop.snapshotNama && (
+                                      <p className="text-[#4A4945]">
+                                        <strong className="text-[#161615]">Snapshot Pengusul:</strong>{' '}
+                                        {prop.snapshotNama}
+                                        {prop.snapshotNip ? ` (${prop.snapshotNip})` : ''}
+                                      </p>
+                                    )}
+                                    {!isReviewer && prop.lokasiMitra && (
+                                      <p className="text-[#4A4945]">
+                                        <strong className="text-[#161615]">Lokasi / Mitra:</strong>{' '}
+                                        {prop.lokasiMitra}
+                                      </p>
+                                    )}
+                                    {!isReviewer && prop.ringkasanDasar && (
+                                      <p className="text-[#4A4945]">
+                                        <strong className="text-[#161615]">Ringkasan:</strong>{' '}
+                                        {prop.ringkasanDasar}
+                                      </p>
+                                    )}
+                                    {!isReviewer && prop.members && prop.members.length > 0 && (
+                                      <p className="text-[#4A4945]">
+                                        <strong className="text-[#161615]">Tim:</strong>{' '}
+                                        {prop.members
+                                          .filter((m) => m.user?.namaLengkap)
+                                          .map(
+                                            (m) =>
+                                              `${m.user?.namaLengkap}${
+                                                m.peranTim ? ` (${m.peranTim})` : ''
+                                              }`
+                                          )
+                                          .join(', ')}
+                                      </p>
+                                    )}
                                     {!isReviewer && prop.nomorNotaDinas && (
                                       <p className="text-[#4A4945] font-mono">
                                         <strong className="font-sans text-[#161615]">
@@ -1221,8 +1297,22 @@ function DashboardContent() {
       )}
 
       {/* Modal-Modal Aksi */}
+      <ProfileModal
+        key={`profile-${user.id}-${isProfileModalOpen}`}
+        isOpen={isProfileModalOpen}
+        onClose={() => setIsProfileModalOpen(false)}
+        onSuccess={(msg) => {
+          if (msg) showToast(msg);
+        }}
+      />
+
       <ProposalModal
         isOpen={isProposalModalOpen}
+        ownProposals={proposals}
+        onOpenProfile={() => {
+          setIsProposalModalOpen(false);
+          setIsProfileModalOpen(true);
+        }}
         onClose={() => setIsProposalModalOpen(false)}
         onSuccess={handleActionSuccess}
       />

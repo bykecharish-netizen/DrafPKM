@@ -204,9 +204,22 @@ model Proposal {
   pemohonId                  String                    @map("pemohon_id")
   prodi                      String
   kelompokKeilmuan           String?                   @map("kelompok_keilmuan")
+  lokasiMitra                String?                   @map("lokasi_mitra")
+  ringkasanDasar             String?                   @db.Text @map("ringkasan_dasar")
+  clonedFromProposalId       String?                   @map("cloned_from_proposal_id")
   fileUrl                    String                    @map("file_url")
   sanitizedFileUrl           String?                   @map("sanitized_file_url")
   laporanAkhirUrl            String?                   @map("laporan_akhir_url")
+
+  // Snapshot identitas pengusul saat pengajuan (Anti-Redundansi & integritas arsip historis)
+  snapshotNama               String?                   @map("snapshot_nama")
+  snapshotGelar              String?                   @map("snapshot_gelar")
+  snapshotNip                String?                   @map("snapshot_nip")
+  snapshotEmail              String?                   @map("snapshot_email")
+  snapshotJabatan            String?                   @map("snapshot_jabatan")
+  snapshotProdi              String?                   @map("snapshot_prodi")
+  snapshotKelompokKeilmuan   String?                   @map("snapshot_kelompok_keilmuan")
+  snapshotNoHp               String?                   @map("snapshot_no_hp")
 
   // Field pemeriksaan & administrasi SOP 28/PS/09/2026
   izinPrinsipAtasan          Boolean                   @default(false) @map("izin_prinsip_atasan")

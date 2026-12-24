@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import LoginForm from '@/components/auth/LoginForm';
 import RegisterForm from '@/components/auth/RegisterForm';
 import { withBasePath } from '@/lib/utils/basePath';
@@ -26,9 +27,12 @@ export default function GatewayLanding() {
           <section aria-labelledby="gateway-hero-title" className="space-y-6">
             <header className="animate-gateway-reveal flex items-center gap-3.5">
               <div className="w-12 h-12 bg-white border-2 border-[#161615] rounded-lg p-1 shadow-[3px_3px_0px_#161615] hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[5px_5px_0px_#161615] transition-all duration-200 flex items-center justify-center shrink-0">
-                <img
+                <Image
                   src={withBasePath('/images/logo-poltekssn.png')}
                   alt="Logo Resmi Politeknik Siber dan Sandi Negara"
+                  width={44}
+                  height={44}
+                  preload
                   className="w-11 h-11 object-contain"
                 />
               </div>

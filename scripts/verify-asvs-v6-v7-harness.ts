@@ -336,6 +336,7 @@ async function run() {
     activateRoute,
     logoutRoute,
     meRoute,
+    switchRoleRoute,
     adminUserRoute,
     rbacMod,
   ] = await Promise.all([
@@ -349,6 +350,7 @@ async function run() {
     import('../src/app/api/auth/activate/route'),
     import('../src/app/api/auth/logout/route'),
     import('../src/app/api/auth/me/route'),
+    import('../src/app/api/auth/switch-role/route'),
     import('../src/app/api/admin/users/[id]/route'),
     import('../src/lib/rbac/requireRole'),
   ]);
@@ -406,8 +408,8 @@ async function run() {
   record(
     'v5.0.0-6.2.4 (module)',
     'COMMON_PASSWORDS_COUNT >= 3.000 di modul runtime',
-    policyMod.COMMON_PASSWORDS_COUNT >= 3000,
-    `COMMON_PASSWORDS_COUNT=${policyMod.COMMON_PASSWORDS_COUNT}`
+    policyMod.getCommonPasswordsCount() >= 3000,
+    `COMMON_PASSWORDS_COUNT=${policyMod.getCommonPasswordsCount()}`
   );
 
   // 7.2.1 unauth guard
@@ -436,15 +438,23 @@ async function run() {
     storedSession1.tokenHash !== c1!.value &&
     storedSession1.tokenHash === sessionMod.hashSessionToken(c1!.value);
 
-  // Verifikasi nama cookie prod vs dev
+  // Verifikasi nama & Path cookie: root prod (__Host-session), subpath prod (__Secure-pkm_session), & dev (pkm_session)
   const prevEnv = process.env.NODE_ENV;
+  const prevBasePath = process.env.NEXT_PUBLIC_BASE_PATH;
   (process.env as Record<string, string>).NODE_ENV = 'production';
+  process.env.NEXT_PUBLIC_BASE_PATH = '';
   const prodCookieName = sessionMod.getSessionCookieName();
   const prodOpts = sessionMod.getSessionCookieOptions();
+  process.env.NEXT_PUBLIC_BASE_PATH = '/kelompok_1';
+  const subpathCookieName = sessionMod.getSessionCookieName();
+  const subpathOpts = sessionMod.getSessionCookieOptions();
   (process.env as Record<string, string>).NODE_ENV = 'development';
+  process.env.NEXT_PUBLIC_BASE_PATH = '';
   const devCookieName = sessionMod.getSessionCookieName();
   const devOpts = sessionMod.getSessionCookieOptions();
   (process.env as Record<string, string>).NODE_ENV = prevEnv ?? 'development';
+  if (prevBasePath === undefined) delete process.env.NEXT_PUBLIC_BASE_PATH;
+  else process.env.NEXT_PUBLIC_BASE_PATH = prevBasePath;
 
   record(
     'v5.0.0-7.2.2',
@@ -454,7 +464,7 @@ async function run() {
   );
   record(
     'v5.0.0-7.2.3',
-    'Entropi CSPRNG >= 128-bit & cookie __Host-session (prod) / pkm_session (dev)',
+    'Entropi CSPRNG >= 128-bit & isolasi cookie root/subpath/dev',
     Boolean(c1) &&
       /^[A-Za-z0-9_-]{43}$/.test(c1!.value) &&
       entropyBits === 256 &&
@@ -463,9 +473,15 @@ async function run() {
       prodOpts.httpOnly === true &&
       prodOpts.path === '/' &&
       !('domain' in prodOpts) &&
+      subpathCookieName === '__Secure-pkm_session' &&
+      subpathOpts.secure === true &&
+      subpathOpts.httpOnly === true &&
+      subpathOpts.path === '/kelompok_1' &&
+      !('domain' in subpathOpts) &&
       devCookieName === 'pkm_session' &&
-      devOpts.secure === false,
-    `Token=${c1?.value.length} char base64url (${entropyBits}-bit), prod=${prodCookieName} (Secure=true), dev=${devCookieName} (Secure=false)`
+      devOpts.secure === false &&
+      devOpts.path === '/',
+    `Token=43c (${entropyBits}-bit), root=${prodCookieName}(Path=/), subpath=${subpathCookieName}(Path=/kelompok_1), dev=${devCookieName}(Secure=false)`
   );
 
   // 7.2.4: Regenerasi sesi saat login ulang
@@ -491,29 +507,29 @@ async function run() {
     `Token berubah (${c2!.value !== c1!.value}), replay token lama -> HTTP ${replayC1.status}, token baru -> HTTP ${verifyC2.status}`
   );
 
-  // 6.2.1: Penolakan < 8 karakter
+  // 6.2.1: Penolakan < 12 karakter
   const shortPwd = await changePwdRoute.POST(
     makeRequest('/api/auth/change-password', {
       method: 'POST',
       ip: '198.51.100.10',
       cookie: c2!.pair,
-      body: { currentPassword: initPass, newPassword: 'pendek7' },
+      body: { currentPassword: initPass, newPassword: 'pendek11chr' },
     })
   );
   record(
     'v5.0.0-6.2.1',
-    'Penolakan kata sandi < 8 karakter',
+    'Penolakan kata sandi < 12 karakter',
     shortPwd.status === 400,
-    `"pendek7" (7 char) -> HTTP ${shortPwd.status}`
+    `"pendek11chr" (11 char) -> HTTP ${shortPwd.status}`
   );
 
-  // 6.2.4: Penolakan top 3000 common password
+  // 6.2.4: Penolakan top 3000 common password (>= 12 karakter)
   const common1 = await changePwdRoute.POST(
     makeRequest('/api/auth/change-password', {
       method: 'POST',
       ip: '198.51.100.10',
       cookie: c2!.pair,
-      body: { currentPassword: initPass, newPassword: 'password123' },
+      body: { currentPassword: initPass, newPassword: 'password1234' },
     })
   );
   const common2 = await changePwdRoute.POST(
@@ -528,7 +544,7 @@ async function run() {
     'v5.0.0-6.2.4',
     'Penolakan kata sandi dalam daftar top 3.000',
     common1.status === 400 && common2.status === 400,
-    `"password123" -> HTTP ${common1.status}, "indonesia2026" -> HTTP ${common2.status}`
+    `"password1234" -> HTTP ${common1.status}, "indonesia2026" -> HTTP ${common2.status}`
   );
 
   // 6.2.3: currentPassword salah ditolak 401
@@ -838,6 +854,25 @@ async function run() {
     'Anti-privilege escalation: KAPUS_PPM ditolak menerbitkan kode aktivasi untuk DIREKTUR',
     kapusEscalationAttempt.status === 403,
     `KAPUS_PPM -> target DIREKTUR -> HTTP ${kapusEscalationAttempt.status}`
+  );
+
+  // V7 switch-role: tolak peran tak dimiliki (403 + sesi lama tetap aktif) & rotasi sesi untuk peran sah
+  const unauthorizedSwitch = await switchRoleRoute.POST(
+    makeRequest('/api/auth/switch-role', {
+      method: 'POST',
+      ip: '198.51.100.90',
+      cookie: adminCookie!.pair,
+      body: { targetRole: 'DIREKTUR' },
+    })
+  );
+  const oldAdminSessionStillAlive = await meRoute.GET(
+    makeRequest('/api/auth/me', { cookie: adminCookie!.pair })
+  );
+  record(
+    'v5.0.0-7.2.4 (switch-role)',
+    'switch-role menolak peran tak dimiliki (403) & mempertahankan sesi lama',
+    unauthorizedSwitch.status === 403 && oldAdminSessionStillAlive.status === 200,
+    `KAPUS_PPM -> DIREKTUR -> HTTP ${unauthorizedSwitch.status}, sesi lama /api/auth/me=${oldAdminSessionStillAlive.status}`
   );
 
   const failed = results.filter((r) => !r.passed).length;

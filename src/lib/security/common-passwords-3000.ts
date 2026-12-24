@@ -941,10 +941,19 @@ function buildCommonPasswordSet(): ReadonlySet<string> {
   return entries;
 }
 
-/**
- * Set konstan berisi > 3.500 kata sandi umum (seluruhnya >= 8 karakter).
- * Dibangun sekali saat inisialisasi modul dengan lookup O(1).
- */
-export const COMMON_PASSWORDS_3000: ReadonlySet<string> = buildCommonPasswordSet();
+let cachedCommonPasswordSet: ReadonlySet<string> | null = null;
 
-export const COMMON_PASSWORDS_COUNT = COMMON_PASSWORDS_3000.size;
+/**
+ * Lazy-loaded singleton Set berisi > 3.500 kata sandi umum (seluruhnya >= 8 karakter).
+ * Dibangun tepat sekali saat validasi kata sandi pertama dijalankan (O(1) lookup, server-only).
+ */
+export function getCommonPasswordsSet(): ReadonlySet<string> {
+  if (!cachedCommonPasswordSet) {
+    cachedCommonPasswordSet = buildCommonPasswordSet();
+  }
+  return cachedCommonPasswordSet;
+}
+
+export function getCommonPasswordsCount(): number {
+  return getCommonPasswordsSet().size;
+}

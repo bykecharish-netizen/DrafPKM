@@ -79,19 +79,12 @@ export async function requireRole(
 
   const activeRole = session.activeRole;
 
-  // 2. Verifikasi langsung terhadap tabel UserRole di DB bahwa peran masih dimiliki & aktif
-  const activeAssignment = await prisma.userRole
-    .findFirst({
-      where: {
-        userId: session.user.id,
-        role: activeRole,
-        isActive: true,
-      },
-      select: { id: true },
-    })
-    .catch(() => null);
+  // 2. Verifikasi status aktif peran dari hasil kueri DB segar di validateSession() (menghindari round-trip duplikat)
+  const hasActiveAssignment = session.user.roles.some(
+    (r) => r.role === activeRole && r.isActive
+  );
 
-  if (!activeAssignment) {
+  if (!hasActiveAssignment) {
     await logAuditEvent({
       actorId: session.user.id,
       activeRole,

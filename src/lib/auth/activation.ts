@@ -227,36 +227,18 @@ export async function isPasswordChangeRequired(userId: string): Promise<boolean>
   if (!userId) return false;
 
   try {
-    const [latestRequired, latestChanged] = await Promise.all([
-      prisma.auditLog.findFirst({
-        where: {
-          action: ACTION_MUST_CHANGE_PASSWORD,
-          targetType: 'AUTH',
-          targetId: userId,
-        },
-        orderBy: { createdAt: 'desc' },
-        select: { createdAt: true },
-      }),
-      prisma.auditLog.findFirst({
-        where: {
-          action: ACTION_PASSWORD_CHANGED,
-          targetType: 'AUTH',
-          targetId: userId,
-        },
-        orderBy: { createdAt: 'desc' },
-        select: { createdAt: true },
-      }),
-    ]);
+    // 1 kueri tunggal (menggantikan 2 kueri findFirst terpisah): event terbaru menentukan status wajib ganti sandi.
+    const latestEvent = await prisma.auditLog.findFirst({
+      where: {
+        action: { in: [ACTION_MUST_CHANGE_PASSWORD, ACTION_PASSWORD_CHANGED] },
+        targetType: 'AUTH',
+        targetId: userId,
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { action: true },
+    });
 
-    if (!latestRequired) {
-      return false;
-    }
-
-    if (!latestChanged) {
-      return true;
-    }
-
-    return latestRequired.createdAt.getTime() > latestChanged.createdAt.getTime();
+    return latestEvent?.action === ACTION_MUST_CHANGE_PASSWORD;
   } catch {
     return false;
   }

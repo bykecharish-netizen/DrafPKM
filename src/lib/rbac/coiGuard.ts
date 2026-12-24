@@ -49,6 +49,7 @@ export async function checkConflictOfInterest(
         select: {
           id: true,
           pemohonId: true,
+          snapshotNip: true,
           pemohon: {
             select: {
               id: true,
@@ -87,8 +88,10 @@ export async function checkConflictOfInterest(
       proposal.pemohonId === actorOrReviewerId ||
       Boolean(
         actorNip &&
-          proposal.pemohon?.nip &&
-          normalizeText(proposal.pemohon.nip) === normalizeText(actorNip)
+          ((proposal.pemohon?.nip &&
+            normalizeText(proposal.pemohon.nip) === normalizeText(actorNip)) ||
+            (proposal.snapshotNip &&
+              normalizeText(proposal.snapshotNip) === normalizeText(actorNip)))
       );
 
     if (isPemohon) {

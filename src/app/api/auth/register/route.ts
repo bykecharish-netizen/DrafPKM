@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
     const { nip, email, noHp, password } = parseResult.data;
     const cleanNip = sanitizeLogInput(nip);
 
-    // 1. Validasi kebijakan kata sandi ASVS v5.0.0-6.2.1, 6.2.4, 6.2.5 (>= 8 karakter, anti-3000-common, tanpa aturan komposisi)
+    // 1. Validasi kebijakan kata sandi ASVS v5.0.0-6.2.1, 6.2.4, 6.2.5 (>= 12 karakter, anti-3000-common, tanpa aturan komposisi)
     const passValidation = validatePassword(password, nip, email);
     if (!passValidation.isValid) {
       recordScopedFailedAttempt('register', clientIp, cleanNip);

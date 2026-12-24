@@ -4,6 +4,22 @@ import type {
   TimelinePhase,
 } from '@/types/portal';
 
+export const PRODI_OPTIONS = [
+  'Rekayasa Kriptografi',
+  'Rekayasa Keamanan Siber',
+  'Rekayasa Perangkat Keras Kriptografi',
+  'Pusat PPM',
+] as const;
+
+export const KELOMPOK_KEILMUAN_OPTIONS = [
+  'Kriptografi Terapan',
+  'Keamanan Jaringan & Sistem',
+  'Hardware Security & Embedded Systems',
+  'Forensik Digital & Analisis Malware',
+  'Manajemen Pertahanan Siber',
+  'Tata Kelola & Penjaminan Mutu',
+] as const;
+
 export const KEGIATAN_SCHEMES: KegiatanSchemeItem[] = [
   {
     code: 'PENELITIAN',

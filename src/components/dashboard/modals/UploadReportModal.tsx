@@ -101,6 +101,40 @@ export default function UploadReportModal({
           </span>
         </div>
         <p className="font-bold text-[#161615]">{proposal.judul}</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-[#4A4945] pt-1 border-t border-[#161615]/15">
+          <span>
+            Ketua / Snapshot:{' '}
+            <strong className="text-[#161615]">
+              {proposal.snapshotNama || proposal.pemohon?.namaLengkap || '-'}
+            </strong>
+          </span>
+          <span>
+            NIP:{' '}
+            <strong className="font-mono text-[#161615]">
+              {proposal.snapshotNip || proposal.pemohon?.nip || '-'}
+            </strong>
+          </span>
+          <span>
+            Prodi:{' '}
+            <strong className="text-[#161615]">
+              {proposal.snapshotProdi || proposal.prodi}
+            </strong>
+          </span>
+          <span>
+            Kegiatan:{' '}
+            <strong className="text-[#161615]">
+              {proposal.jenisKegiatan === 'PENELITIAN' ? 'Penelitian' : 'PkM'}
+            </strong>
+          </span>
+          {proposal.members && proposal.members.length > 0 && (
+            <span className="sm:col-span-2">
+              Anggota Tim:{' '}
+              <strong className="text-[#161615]">
+                {proposal.members.map((m) => m.user?.namaLengkap || '-').join(', ')}
+              </strong>
+            </span>
+          )}
+        </div>
         <div className="flex flex-wrap gap-2 pt-0.5">
           {executionSla && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#DCEEE2] border border-[#161615] text-[#14532D] font-mono text-[10px] font-bold">

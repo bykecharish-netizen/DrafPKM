@@ -115,7 +115,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // ASVS v5.0.0-6.2.1, 6.2.4, 6.2.5: Validasi panjang >= 8, bukan top 3000, tanpa batasan komposisi
+  // ASVS v5.0.0-6.2.1, 6.2.4, 6.2.5: Validasi panjang >= 12, bukan top 3000, tanpa batasan komposisi
   const policyCheck = validatePassword(newPassword, session.user.nip, session.user.email);
   if (!policyCheck.isValid) {
     return NextResponse.json(

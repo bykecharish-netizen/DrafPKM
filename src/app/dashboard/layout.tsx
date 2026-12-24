@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import {
@@ -215,9 +216,12 @@ function PortalShell({ children }: { children: React.ReactNode }) {
             className="flex items-center gap-2.5 min-w-0 focus-visible:outline-none"
           >
             <div className="w-9 h-9 rounded-lg bg-white border-2 border-[#161615] p-1 flex items-center justify-center shrink-0">
-              <img
+              <Image
                 src={withBasePath('/images/logo-poltekssn.png')}
                 alt="Logo Poltek SSN"
+                width={36}
+                height={36}
+                preload
                 className="w-full h-full object-contain"
               />
             </div>

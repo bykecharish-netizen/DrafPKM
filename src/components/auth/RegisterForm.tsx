@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -35,7 +36,7 @@ export default function RegisterForm({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const hasMinLength = password.length >= 8;
+  const hasMinLength = password.length >= 12;
   const hasRecommendedLength = password.length >= 15;
   const hasMaxLength = password.length <= 128;
   const isLengthValid = hasMinLength && hasMaxLength;
@@ -52,8 +53,8 @@ export default function RegisterForm({
       return;
     }
 
-    if (password.length < 8) {
-      setErrorMessage('Kata sandi minimal harus 8 karakter (disarankan 15+ karakter).');
+    if (password.length < 12) {
+      setErrorMessage('Kata sandi minimal harus 12 karakter (disarankan 15+ karakter).');
       return;
     }
 
@@ -219,7 +220,7 @@ export default function RegisterForm({
                 type={showPassword ? 'text' : 'password'}
                 required
                 autoComplete="new-password"
-                placeholder="Min. 8 karakter (disarankan 15+)"
+                placeholder="Min. 12 karakter (disarankan 15+)"
                 className={`${INPUT_CLASS} pr-10`}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -267,7 +268,7 @@ export default function RegisterForm({
             <span>
               {hasRecommendedLength
                 ? '15+ karakter (sangat kuat)'
-                : 'Min. 8 karakter (disarankan 15+)'}
+                : 'Min. 12 karakter (disarankan 15+)'}
             </span>
           </span>
           <span
@@ -342,9 +343,12 @@ export default function RegisterForm({
 
         <section className="animate-gateway-delay-1 bg-white border-2 border-[#161615] rounded-xl p-6 sm:p-8 shadow-[6px_6px_0px_#161615] space-y-5">
           <div className="flex items-center gap-3 pb-4 border-b-2 border-[#161615]">
-            <img
+            <Image
               src={withBasePath('/images/logo-poltekssn.png')}
               alt="Logo Resmi Poltek SSN"
+              width={44}
+              height={44}
+              preload
               className="w-11 h-11 object-contain shrink-0"
             />
             <div className="min-w-0">

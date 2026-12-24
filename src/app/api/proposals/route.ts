@@ -18,9 +18,10 @@ import {
   PROPOSAL_DETAIL_INCLUDE,
 } from '@/lib/rbac/proposalHelpers';
 import { saveProposalFile, FileValidationError } from '@/lib/security/storage';
-import { createSanitizedProposalFile } from '@/services/documentService';
+import { createSanitizedProposalFile, generateDraftCoverPdf } from '@/services/documentService';
+import { buildApplicantSnapshot } from '@/services/profileService';
 import { sanitizePlainText } from '@/lib/security/sanitization';
-import { logAuditEvent } from '@/lib/security/audit';
+import { logAuditEvent, sanitizeLogInput } from '@/lib/security/audit';
 
 function categorizeProposalForRole(status: ProposalStatus, activeRole: Role): 'PENDING' | 'IN_PROGRESS' | 'DONE' {
   if (status === ProposalStatus.DIARSIPKAN || status === ProposalStatus.DITOLAK) {
@@ -170,9 +171,10 @@ export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
-    if (!file) {
+    const isDraftFlag = String(formData.get('isDraft')) === 'true';
+    if (!file && !isDraftFlag) {
       return NextResponse.json(
-        { error: 'Berkas draft proposal PDF wajib diunggah' },
+        { error: 'Berkas draft proposal PDF wajib diunggah sebelum diajukan ke Kaprodi.' },
         { status: 400, headers: NO_CACHE_HEADERS }
       );
     }
@@ -190,6 +192,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // ASVS 5.0 V2 (Anti-Tampering): ownerId, pemohonId, nip, namaLengkap, prodi, jabatan
+    // dari body client sengaja TIDAK diteruskan ke skema maupun penyimpanan.
     const payloadCandidate = {
       judul: String(formData.get('judul') ?? ''),
       jenisKegiatan: String(formData.get('jenisKegiatan') ?? ''),
@@ -197,11 +201,20 @@ export async function POST(request: NextRequest) {
       kelompokKeilmuan: formData.get('kelompokKeilmuan')
         ? String(formData.get('kelompokKeilmuan'))
         : undefined,
+      lokasiMitra: formData.get('lokasiMitra')
+        ? String(formData.get('lokasiMitra'))
+        : undefined,
+      ringkasanDasar: formData.get('ringkasanDasar')
+        ? String(formData.get('ringkasanDasar'))
+        : undefined,
+      clonedFromProposalId: formData.get('clonedFromProposalId')
+        ? String(formData.get('clonedFromProposalId'))
+        : undefined,
       izinPrinsipAtasan: String(formData.get('izinPrinsipAtasan')) === 'true',
       izinPrinsipNomor: formData.get('izinPrinsipNomor')
         ? String(formData.get('izinPrinsipNomor'))
         : undefined,
-      isDraft: String(formData.get('isDraft')) === 'true',
+      isDraft: isDraftFlag,
       anggota: parsedAnggota,
     };
 
@@ -220,6 +233,12 @@ export async function POST(request: NextRequest) {
     const cleanKelompok = parsed.data.kelompokKeilmuan
       ? sanitizePlainText(parsed.data.kelompokKeilmuan)
       : user.kelompokKeilmuan ?? null;
+    const cleanLokasi = parsed.data.lokasiMitra
+      ? sanitizePlainText(parsed.data.lokasiMitra)
+      : null;
+    const cleanRingkasan = parsed.data.ringkasanDasar
+      ? sanitizePlainText(parsed.data.ringkasanDasar)
+      : null;
     const cleanIzinNomor = parsed.data.izinPrinsipNomor
       ? sanitizePlainText(parsed.data.izinPrinsipNomor)
       : null;
@@ -231,19 +250,58 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validasi & simpan berkas PDF asli + salinan bersih metadata untuk blind review
-    const fileBuffer = Buffer.from(await file.arrayBuffer());
+    // Validasi kepemilikan jika menyertakan referensi clonedFromProposalId (Anti-IDOR)
+    let verifiedClonedFromId: string | null = null;
+    if (parsed.data.clonedFromProposalId) {
+      const ownedSource = await prisma.proposal.findFirst({
+        where: { id: parsed.data.clonedFromProposalId, pemohonId: user.id },
+        select: { id: true },
+      });
+      if (!ownedSource) {
+        return NextResponse.json(
+          { error: 'Proposal sumber salinan tidak ditemukan atau bukan milik Anda.' },
+          { status: 403, headers: NO_CACHE_HEADERS }
+        );
+      }
+      verifiedClonedFromId = ownedSource.id;
+    }
+
+    // Snapshot identitas pengusul diambil 100% dari database server (User + MasterPegawai)
+    const snapshot = await buildApplicantSnapshot(user.id, cleanKelompok);
+
+    // Validasi & simpan berkas PDF asli (atau cover draf sementara jika Simpan Draf tanpa PDF)
+    const fileBuffer = file
+      ? Buffer.from(await file.arrayBuffer())
+      : await generateDraftCoverPdf({
+          judul: cleanJudul,
+          jenisKegiatan: parsed.data.jenisKegiatan,
+          skema: cleanSkema,
+          applicantName: snapshot.snapshotNama,
+          applicantNip: snapshot.snapshotNip,
+          prodi: snapshot.snapshotProdi,
+          lokasiMitra: cleanLokasi,
+          ringkasanDasar: cleanRingkasan,
+        });
     const savedOriginal = await saveProposalFile(
       fileBuffer,
-      file.name,
+      file ? file.name : 'draft-proposal.pdf',
       'proposals',
-      file.type
+      file ? file.type : 'application/pdf'
     );
-    const savedSanitized = await createSanitizedProposalFile(fileBuffer, file.name);
+    const savedSanitized = await createSanitizedProposalFile(
+      fileBuffer,
+      file ? file.name : 'draft-proposal.pdf'
+    );
 
-    // Saring anggota agar tidak menduplikasi pemohon sendiri & pastikan ID sah di DB
-    const candidateMembers = parsed.data.anggota.filter((m) => m.userId !== user.id);
-    const uniqueMemberIds = Array.from(new Set(candidateMembers.map((m) => m.userId)));
+    // Saring anggota agar tidak menduplikasi pemohon sendiri & pastikan unik + aktif di DB
+    const dedupMembers = Array.from(
+      new Map(
+        parsed.data.anggota
+          .filter((m) => m.userId !== user.id)
+          .map((m) => [m.userId, m])
+      ).values()
+    );
+    const uniqueMemberIds = dedupMembers.map((m) => m.userId);
     if (uniqueMemberIds.length > 0) {
       const foundUsers = await prisma.user.findMany({
         where: { id: { in: uniqueMemberIds }, isActive: true },
@@ -270,16 +328,20 @@ export async function POST(request: NextRequest) {
         fase: ProposalPhase.FASE_1_PENGAJUAN_DAN_VALIDASI,
         status: initialStatus,
         pemohonId: user.id,
-        prodi: user.prodi || 'Rekayasa Kriptografi',
-        kelompokKeilmuan: cleanKelompok,
+        prodi: snapshot.snapshotProdi,
+        kelompokKeilmuan: snapshot.snapshotKelompokKeilmuan,
+        lokasiMitra: cleanLokasi,
+        ringkasanDasar: cleanRingkasan,
+        clonedFromProposalId: verifiedClonedFromId,
         fileUrl: savedOriginal.fileUrl,
         sanitizedFileUrl: savedSanitized.fileUrl,
-        izinPrinsipAtasan: true,
+        izinPrinsipAtasan: Boolean(parsed.data.izinPrinsipAtasan),
         izinPrinsipNomor: cleanIzinNomor,
+        ...snapshot,
         members:
-          candidateMembers.length > 0
+          dedupMembers.length > 0
             ? {
-                create: candidateMembers.map((m) => ({
+                create: dedupMembers.map((m) => ({
                   userId: m.userId,
                   peranTim: sanitizePlainText(m.peranTim),
                 })),
@@ -300,7 +362,8 @@ export async function POST(request: NextRequest) {
       metadata: {
         jenisKegiatan: created.jenisKegiatan,
         prodi: created.prodi,
-        izinPrinsipAtasan: true,
+        izinPrinsipAtasan: created.izinPrinsipAtasan,
+        clonedFromProposalId: verifiedClonedFromId,
       },
       ipAddress: clientIp,
     });
@@ -309,7 +372,7 @@ export async function POST(request: NextRequest) {
       {
         success: true,
         message: parsed.data.isDraft
-          ? 'Draft proposal berhasil disimpan.'
+          ? 'Draft proposal berhasil disimpan ke basis data server.'
           : 'Proposal berhasil diajukan untuk validasi RIP/RIPKM oleh Kaprodi.',
         data: sanitizeProposalDto(created, Role.PEMOHON, user.id),
       },
@@ -323,7 +386,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error('[PROPOSAL_CREATE_ERROR]', error instanceof Error ? error.message : 'Unknown error');
+    console.error(
+      '[PROPOSAL_CREATE_ERROR]',
+      sanitizeLogInput(error instanceof Error ? error.message : 'Unknown error')
+    );
     return NextResponse.json(
       { error: 'Gagal memproses pengajuan proposal' },
       { status: 500, headers: NO_CACHE_HEADERS }

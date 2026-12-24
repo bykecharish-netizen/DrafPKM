@@ -121,8 +121,19 @@ export default function VerifyCompletenessModal({
         </div>
         <p className="font-bold text-[#161615]">{proposal.judul}</p>
         <p className="text-[11px] text-[#4A4945]">
-          Pemohon: {proposal.pemohon?.namaLengkap || '-'} • {proposal.prodi}
+          Pemohon (Snapshot):{' '}
+          <strong className="text-[#161615]">
+            {proposal.snapshotNama || proposal.pemohon?.namaLengkap || '-'}
+          </strong>{' '}
+          (<span className="font-mono">{proposal.snapshotNip || proposal.pemohon?.nip || '-'}</span>)
+          • {proposal.snapshotProdi || proposal.prodi}
         </p>
+        <a
+          href={apiUrl(`/api/proposals/${proposal.id}/summary-sheet`)}
+          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0C4A6E] underline decoration-2 underline-offset-2 hover:text-[#161615]"
+        >
+          Unduh Lembar Pengesahan Otomatis (PDF)
+        </a>
       </div>
 
       <form className="space-y-4" onSubmit={handleSubmit}>

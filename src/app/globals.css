@@ -1,36 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-serif: "Instrument Serif", "Playfair Display", Georgia, serif;
-  --font-mono: "JetBrains Mono", monospace;
-
-  --color-poltek-navy: #0F172A;
-  --color-poltek-deep: #061E45;
-  --color-poltek-sky: #0284C7;
-  --color-poltek-cyan: #06B6D4;
-  --color-poltek-gold: #D97706;
-
-  /* Sovereign Academic Precision Design Tokens */
-  --color-ssn-navy: #0B1F4B;
-  --color-ssn-royal: #1D5FD6;
-  --color-ssn-gold: #C8962E;
-  --color-ssn-canvas: #F4F7FB;
-  --color-ssn-border: #E2E8F0;
-}
-
-/* Swiss Institutional Dot Grid (24px spacing, subtle 0.35 opacity) */
-.swiss-dot-canvas {
-  background-image: radial-gradient(#CBD5E1 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-
-/* Ultra-faint architectural dot & minimal circuit-line motif (3-4% opacity) for slim greeting/status strip */
-.ssn-circuit-watermark {
-  background-image:
-    radial-gradient(rgba(11, 31, 75, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(29, 95, 214, 0.03) 1px, transparent 1px);
-  background-size: 16px 16px, 64px 64px;
+  --font-sans: var(--font-plus-jakarta-sans), "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
 }
 
 @keyframes gatewayReveal {
@@ -68,17 +40,30 @@
 
 @keyframes ledgerGridDrift {
   from {
-    background-position: 0 0;
+    transform: translate3d(0, 0, 0);
   }
   to {
-    background-position: 24px 24px;
+    transform: translate3d(24px, 24px, 0);
   }
 }
 
+/* Dot grid GPU-composited (transform translate3d, tanpa repaint background-position tiap frame) */
 .ledger-dot-bg {
+  position: relative;
   background-color: #F6F3EB;
+  overflow-x: clip;
+  isolation: isolate;
+}
+
+.ledger-dot-bg::before {
+  content: "";
+  position: fixed;
+  inset: -24px;
+  z-index: -1;
+  pointer-events: none;
   background-image: radial-gradient(rgba(22, 22, 21, 0.09) 1px, transparent 1px);
   background-size: 24px 24px;
+  will-change: transform;
   animation: ledgerGridDrift 28s linear infinite;
 }
 
@@ -103,7 +88,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ledger-dot-bg,
+  .ledger-dot-bg::before,
   .animate-gateway-reveal,
   .animate-gateway-delay-1,
   .animate-gateway-delay-2,
@@ -134,23 +119,4 @@ html {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #161615;
-}
-
-/* Google Material Symbols Outlined */
-.material-symbols-outlined {
-  font-family: 'Material Symbols Outlined';
-  font-weight: normal;
-  font-style: normal;
-  font-size: 20px;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-block;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  -webkit-font-feature-settings: 'liga';
-  -webkit-font-smoothing: antialiased;
-  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
-  vertical-align: middle;
 }

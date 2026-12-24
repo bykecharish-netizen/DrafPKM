@@ -37,6 +37,17 @@ export interface SopProposalItem {
   status: ProposalStatus;
   prodi: string;
   kelompokKeilmuan: string | null;
+  lokasiMitra?: string | null;
+  ringkasanDasar?: string | null;
+  clonedFromProposalId?: string | null;
+  snapshotNama?: string | null;
+  snapshotGelar?: string | null;
+  snapshotNip?: string | null;
+  snapshotEmail?: string | null;
+  snapshotJabatan?: string | null;
+  snapshotProdi?: string | null;
+  snapshotKelompokKeilmuan?: string | null;
+  snapshotNoHp?: string | null;
   fileUrl: string;
   laporanAkhirUrl: string | null;
   izinPrinsipAtasan: boolean;
@@ -79,6 +90,7 @@ export interface SopProposalItem {
     email?: string;
     gelar?: string | null;
     jabatan?: string | null;
+    prodi?: string | null;
   } | null;
   members?: Array<{
     id: string;
@@ -88,6 +100,7 @@ export interface SopProposalItem {
       namaLengkap: string;
       gelar?: string | null;
       nip?: string;
+      prodi?: string | null;
     };
   }>;
   reviews?: SopProposalReviewItem[];

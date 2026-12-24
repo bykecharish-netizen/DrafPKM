@@ -1,8 +1,9 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import type { SopProposalItem } from '@/types/proposal';
 import { useAuth } from '@/context/AuthContext';
+import { apiUrl } from '@/lib/utils/basePath';
 
 export type DashboardSectionId = 'beranda' | 'usulan' | 'skema' | 'jadwal' | 'profil' | 'panduan';
 
@@ -32,6 +33,7 @@ interface DashboardWorkspaceContextType {
   notifications: WorkspaceNotificationItem[];
   setNotifications: (items: WorkspaceNotificationItem[]) => void;
   clearWorkspaceCache: () => void;
+  consumePrefetchedProposals: () => Promise<{ status: number; data: { success?: boolean; data?: SopProposalItem[]; code?: string; error?: string } | null } | null>;
   openGuidanceModal: () => void;
   isGuidanceOpen: boolean;
   closeGuidanceModal: () => void;
@@ -48,6 +50,7 @@ const DashboardWorkspaceContext = createContext<DashboardWorkspaceContextType>({
   notifications: [],
   setNotifications: () => {},
   clearWorkspaceCache: () => {},
+  consumePrefetchedProposals: async () => null,
   openGuidanceModal: () => {},
   isGuidanceOpen: false,
   closeGuidanceModal: () => {},
@@ -65,6 +68,41 @@ export function DashboardWorkspaceProvider({ children }: { children: React.React
     notifications: [],
   });
   const [isGuidanceOpen, setIsGuidanceOpen] = useState(false);
+
+  // Prefetch paralel GET /api/proposals bersamaan dengan GET /api/auth/me di AuthProvider
+  // (tanpa waterfall sekuensial, tetap terisolasi ketat oleh identityKey saat dikonsumsi).
+  const prefetchedProposalsRef = useRef<
+    Promise<{
+      status: number;
+      data: { success?: boolean; data?: SopProposalItem[]; code?: string; error?: string } | null;
+    } | null> | null
+  >(null);
+
+  useEffect(() => {
+    if (prefetchedProposalsRef.current) return;
+    prefetchedProposalsRef.current = fetch(apiUrl('/api/proposals'), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Cache-Control': 'no-cache' },
+    })
+      .then(async (res) => {
+        let data: { success?: boolean; data?: SopProposalItem[]; code?: string; error?: string } | null = null;
+        try {
+          data = await res.json();
+        } catch {
+          data = null;
+        }
+        return { status: res.status, data };
+      })
+      .catch(() => null);
+  }, []);
+
+  const consumePrefetchedProposals = useCallback(async () => {
+    const pending = prefetchedProposalsRef.current;
+    prefetchedProposalsRef.current = null;
+    if (!pending) return null;
+    return pending;
+  }, []);
 
   // Isolasi state lintas peran secara sinkron saat render: begitu user/activeRole berubah,
   // cache proposal & notifikasi peran sebelumnya langsung diabaikan sebelum fetch peran baru selesai.
@@ -118,6 +156,7 @@ export function DashboardWorkspaceProvider({ children }: { children: React.React
   );
 
   const clearWorkspaceCache = useCallback(() => {
+    prefetchedProposalsRef.current = null;
     setScopedState({
       ownerKey: '',
       proposals: [],
@@ -159,6 +198,7 @@ export function DashboardWorkspaceProvider({ children }: { children: React.React
         notifications,
         setNotifications,
         clearWorkspaceCache,
+        consumePrefetchedProposals,
         openGuidanceModal,
         isGuidanceOpen,
         closeGuidanceModal,

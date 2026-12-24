@@ -1,11 +1,11 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import {
-  COMMON_PASSWORD_BLACKLIST,
-  COMMON_PASSWORDS_COUNT,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   RECOMMENDED_PASSWORD_LENGTH,
+  getCommonPasswordBlacklist,
+  getCommonPasswordsCount,
   isCommonPassword,
   validatePasswordPolicy,
   type PasswordValidationResult,
@@ -27,11 +27,11 @@ const SCRYPT_SALT_BYTES = 16;
 export const BCRYPT_SALT_ROUNDS = 12;
 
 export {
-  COMMON_PASSWORD_BLACKLIST,
-  COMMON_PASSWORDS_COUNT,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   RECOMMENDED_PASSWORD_LENGTH,
+  getCommonPasswordBlacklist,
+  getCommonPasswordsCount,
   isCommonPassword,
   type PasswordValidationResult,
 };

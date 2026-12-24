@@ -2,21 +2,28 @@ import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db/prisma';
+import { getBasePath } from '@/lib/utils/basePath';
 import type { Role, Session, User, UserRole } from '@prisma/client';
 
 /**
- * Nama cookie sesi sesuai OWASP ASVS v5.0.0-3.3.1 & 7.2.3:
- * - Production (`NODE_ENV === 'production'`): `__Host-session` (Secure, HttpOnly, Path=/, tanpa Domain)
- * - Development / Localhost (`http://`): `pkm_session` (HttpOnly, Path=/, Secure=false)
+ * Nama cookie sesi sesuai OWASP ASVS v5.0.0-3.3.1, 7.2.3 & isolasi shared-domain subpath:
+ * - Production root (`/`): `__Host-session` (Secure, HttpOnly, Path=/, tanpa Domain)
+ * - Production subpath (mis. `/kelompok_1` pada `https://si-ppm.web.id/kelompok_1`):
+ *   `__Secure-pkm_session` (Secure, HttpOnly, Path=/kelompok_1, tanpa Domain) agar cookie
+ *   tidak pernah terkirim ke aplikasi kelompok lain di domain yang sama dan tidak ditolak browser
+ *   (aturan RFC 6265bis melarang prefix `__Host-` memakai Path selain `/`).
+ * - Development / Localhost (`http://`): `pkm_session` (HttpOnly, Path=basePath|'/', Secure=false)
  * Nama cookie lama (`__Secure-session_token`, `session_token`) tetap dikenali saat ekstraksi & dibersihkan saat logout.
  */
 export const PROD_SESSION_COOKIE_NAME = '__Host-session';
+export const PROD_SUBPATH_SESSION_COOKIE_NAME = '__Secure-pkm_session';
 export const DEV_SESSION_COOKIE_NAME = 'pkm_session';
 export const SESSION_COOKIE_NAME = 'session_token';
 export const SECURE_SESSION_COOKIE_NAME = '__Secure-session_token';
 
 export const ALL_SESSION_COOKIE_NAMES = [
   PROD_SESSION_COOKIE_NAME,
+  PROD_SUBPATH_SESSION_COOKIE_NAME,
   DEV_SESSION_COOKIE_NAME,
   SECURE_SESSION_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -30,64 +37,91 @@ export const IDLE_TIMEOUT_MS = IDLE_TIMEOUT_MINUTES * 60 * 1000;
 export const ABSOLUTE_TIMEOUT_HOURS = 8;
 export const ABSOLUTE_TIMEOUT_MS = ABSOLUTE_TIMEOUT_HOURS * 60 * 60 * 1000;
 
+export function getSessionCookiePath(): string {
+  return getBasePath() || '/';
+}
+
 export function getSessionCookieName(): string {
-  return process.env.NODE_ENV === 'production'
+  if (process.env.NODE_ENV !== 'production') {
+    return DEV_SESSION_COOKIE_NAME;
+  }
+  return getSessionCookiePath() === '/'
     ? PROD_SESSION_COOKIE_NAME
-    : DEV_SESSION_COOKIE_NAME;
+    : PROD_SUBPATH_SESSION_COOKIE_NAME;
 }
 
 /**
  * Konfigurasi standar cookie sesi aman OWASP ASVS v5.0.0-3.3.1 & 7.2.3.
- * Tidak menetapkan properti `domain` agar sepenuhnya patuh pada aturan prefiks `__Host-`.
+ * Tidak menetapkan properti `domain` dan menyelaraskan `path` dengan NEXT_PUBLIC_BASE_PATH || '/'.
  */
 export function getSessionCookieOptions(maxAgeSeconds = IDLE_TIMEOUT_MINUTES * 60) {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax' as const,
-    path: '/',
+    path: getSessionCookiePath(),
     maxAge: maxAgeSeconds,
     ...(maxAgeSeconds <= 0 ? { expires: new Date(0) } : {}),
   };
 }
 
 /**
- * Menghapus seluruh varian cookie sesi (baru & legacy) pada NextResponse saat logout atau sesi tidak valid.
+ * Menghapus seluruh varian cookie sesi (baru, subpath, & legacy) pada NextResponse.
+ * Prefix `__Host-` selalu dibersihkan pada Path=/ sesuai RFC 6265bis.
  */
 export function clearSessionCookiesOnResponse(response: NextResponse): void {
   const isProd = process.env.NODE_ENV === 'production';
-  response.cookies.set(PROD_SESSION_COOKIE_NAME, '', {
+  const cookiePath = getSessionCookiePath();
+  const baseExpire = {
     httpOnly: true,
-    secure: isProd,
-    sameSite: 'lax',
-    path: '/',
+    sameSite: 'lax' as const,
     maxAge: 0,
     expires: new Date(0),
+  };
+
+  response.cookies.set(PROD_SESSION_COOKIE_NAME, '', {
+    ...baseExpire,
+    secure: isProd,
+    path: '/',
+  });
+  response.cookies.set(PROD_SUBPATH_SESSION_COOKIE_NAME, '', {
+    ...baseExpire,
+    secure: isProd,
+    path: cookiePath,
   });
   response.cookies.set(DEV_SESSION_COOKIE_NAME, '', {
-    httpOnly: true,
+    ...baseExpire,
     secure: false,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-    expires: new Date(0),
+    path: cookiePath,
   });
   response.cookies.set(SECURE_SESSION_COOKIE_NAME, '', {
-    httpOnly: true,
+    ...baseExpire,
     secure: isProd,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-    expires: new Date(0),
+    path: cookiePath,
   });
   response.cookies.set(SESSION_COOKIE_NAME, '', {
-    httpOnly: true,
+    ...baseExpire,
     secure: false,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-    expires: new Date(0),
+    path: cookiePath,
   });
+
+  if (cookiePath !== '/') {
+    response.cookies.set(DEV_SESSION_COOKIE_NAME, '', {
+      ...baseExpire,
+      secure: false,
+      path: '/',
+    });
+    response.cookies.set(SECURE_SESSION_COOKIE_NAME, '', {
+      ...baseExpire,
+      secure: isProd,
+      path: '/',
+    });
+    response.cookies.set(SESSION_COOKIE_NAME, '', {
+      ...baseExpire,
+      secure: false,
+      path: '/',
+    });
+  }
 }
 
 /**
@@ -325,7 +359,8 @@ export async function validateSession(rawToken: string): Promise<SessionWithUser
     Math.min(now.getTime() + IDLE_TIMEOUT_MS, absoluteDeadline)
   );
 
-  if (now.getTime() - session.lastActivityAt.getTime() > 10_000) {
+  // Throttle penulisan sliding idle timeout ke 60 dtk (mengurangi beban DB 6x, timeout 30 mnt tetap ketat)
+  if (now.getTime() - session.lastActivityAt.getTime() > 60_000) {
     await prisma.session
       .update({
         where: { id: session.id },
@@ -392,22 +427,57 @@ export async function clearSessionCookie(): Promise<void> {
   try {
     const cookieStore = await cookies();
     const isProd = process.env.NODE_ENV === 'production';
+    const cookiePath = getSessionCookiePath();
+    const baseExpire = {
+      httpOnly: true,
+      sameSite: 'lax' as const,
+      maxAge: 0,
+      expires: new Date(0),
+    };
+
     cookieStore.set(PROD_SESSION_COOKIE_NAME, '', {
-      ...getSessionCookieOptions(0),
+      ...baseExpire,
       secure: isProd,
+      path: '/',
+    });
+    cookieStore.set(PROD_SUBPATH_SESSION_COOKIE_NAME, '', {
+      ...baseExpire,
+      secure: isProd,
+      path: cookiePath,
     });
     cookieStore.set(DEV_SESSION_COOKIE_NAME, '', {
-      ...getSessionCookieOptions(0),
+      ...baseExpire,
       secure: false,
+      path: cookiePath,
     });
     cookieStore.set(SECURE_SESSION_COOKIE_NAME, '', {
-      ...getSessionCookieOptions(0),
+      ...baseExpire,
       secure: isProd,
+      path: cookiePath,
     });
     cookieStore.set(SESSION_COOKIE_NAME, '', {
-      ...getSessionCookieOptions(0),
+      ...baseExpire,
       secure: false,
+      path: cookiePath,
     });
+
+    if (cookiePath !== '/') {
+      cookieStore.set(DEV_SESSION_COOKIE_NAME, '', {
+        ...baseExpire,
+        secure: false,
+        path: '/',
+      });
+      cookieStore.set(SECURE_SESSION_COOKIE_NAME, '', {
+        ...baseExpire,
+        secure: isProd,
+        path: '/',
+      });
+      cookieStore.set(SESSION_COOKIE_NAME, '', {
+        ...baseExpire,
+        secure: false,
+        path: '/',
+      });
+    }
   } catch {
     // Abaikan jika dipanggil di luar request context
   }

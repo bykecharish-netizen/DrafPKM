@@ -1,18 +1,20 @@
-import { COMMON_PASSWORDS_3000, COMMON_PASSWORDS_COUNT } from '@/lib/security/common-passwords-3000';
+import {
+  getCommonPasswordsCount,
+  getCommonPasswordsSet,
+} from '@/lib/security/common-passwords-3000';
 
 /**
  * Kebijakan Kata Sandi Modern sesuai OWASP ASVS v5.0.0 Level 1 (V6.2):
- * - v5.0.0-6.2.1: Minimal 8 karakter (rekomendasi UI 15+ karakter), maksimal 128 karakter.
+ * - v5.0.0-6.2.1: Minimal 12 karakter (rekomendasi UI 15+ karakter), maksimal 128 karakter.
  * - v5.0.0-6.2.4: Cek terhadap >= 3.000 kata sandi paling umum.
  * - v5.0.0-6.2.5: TANPA pembatasan komposisi karakter; izinkan seluruh UTF-8 dan spasi.
  * - v5.0.0-6.2.8: Tidak pernah memotong, men-trim, atau mengubah huruf input kata sandi asli.
  */
-export const MIN_PASSWORD_LENGTH = 8;
+export const MIN_PASSWORD_LENGTH = 12;
 export const RECOMMENDED_PASSWORD_LENGTH = 15;
 export const MAX_PASSWORD_LENGTH = 128;
 
-export const COMMON_PASSWORD_BLACKLIST: ReadonlySet<string> = COMMON_PASSWORDS_3000;
-export { COMMON_PASSWORDS_COUNT };
+export { getCommonPasswordsSet as getCommonPasswordBlacklist, getCommonPasswordsCount };
 
 export interface PasswordValidationResult {
   isValid: boolean;
@@ -34,13 +36,11 @@ export function isCommonPassword(password: string): boolean {
     return false;
   }
 
+  const blacklist = getCommonPasswordsSet();
   const normalizedLower = password.toLowerCase();
   const collapsedSpaces = normalizedLower.replace(/\s+/g, '');
 
-  return (
-    COMMON_PASSWORD_BLACKLIST.has(normalizedLower) ||
-    COMMON_PASSWORD_BLACKLIST.has(collapsedSpaces)
-  );
+  return blacklist.has(normalizedLower) || blacklist.has(collapsedSpaces);
 }
 
 /**
