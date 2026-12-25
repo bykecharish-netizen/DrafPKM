@@ -3,6 +3,7 @@ import { Role } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { DUMMY_PASSWORD_HASH, verifyPassword } from '@/lib/auth/password';
 import {
+  checkRateLimit,
   checkRateLimitPersistent,
   normalizeRateLimitIdentifier,
   recordAccountFailedAttempt,
@@ -67,12 +68,11 @@ export async function POST(request: NextRequest) {
   const sanitizedRawId = sanitizeLogInput(rawIdentifierCandidate);
   const rateLimitTarget = normalizeRateLimitIdentifier(sanitizedRawId || clientIp);
 
-  // 1. Pemeriksaan Rate Limit payload ilegal per (IP, target) SEBELUM validasi Zod (ASVS v5.0.0-6.1.1 & 6.3.1)
-  const preCheckLimit = await checkRateLimitPersistent(clientIp, rateLimitTarget, {
-    onlyInvalidPayload: true,
-  });
-  if (preCheckLimit.isBlocked) {
-    const retrySec = preCheckLimit.retryAfterSeconds ?? 60;
+  // 1. Pemeriksaan cepat in-memory rate limit sebelum Zod (0 ms, tanpa query DB duplikat).
+  // Pengecekan persisten di DB hanya dijalankan sekali pada cabang yang relevan di bawah.
+  const fastMemLimit = checkRateLimit(clientIp, rateLimitTarget);
+  if (fastMemLimit.isBlocked) {
+    const retrySec = fastMemLimit.retryAfterSeconds ?? 60;
     await logAuditEvent({
       actorId: null,
       activeRole: null,
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
       targetId: rateLimitTarget,
       metadata: {
         retryAfterSeconds: retrySec,
-        reason: preCheckLimit.reason ?? 'PAIR_WINDOW_LIMIT',
+        reason: fastMemLimit.reason ?? 'PAIR_WINDOW_LIMIT',
       },
       ipAddress: clientIp,
     });
@@ -104,6 +104,39 @@ export async function POST(request: NextRequest) {
   // 2. Validasi Zod ketat (.strict()) — password mentah tanpa trim/modifikasi (ASVS v5.0.0-6.2.8)
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
+    const invalidPayloadLimit = await checkRateLimitPersistent(clientIp, rateLimitTarget, {
+      onlyInvalidPayload: true,
+    });
+    if (invalidPayloadLimit.isBlocked) {
+      const retrySec = invalidPayloadLimit.retryAfterSeconds ?? 60;
+      await logAuditEvent({
+        actorId: null,
+        activeRole: null,
+        action: 'LOGIN_BLOCKED_RATE_LIMIT',
+        targetType: 'AUTH',
+        targetId: rateLimitTarget,
+        metadata: {
+          retryAfterSeconds: retrySec,
+          reason: invalidPayloadLimit.reason ?? 'PAIR_WINDOW_LIMIT',
+        },
+        ipAddress: clientIp,
+      });
+
+      return NextResponse.json(
+        {
+          error: 'Terlalu banyak percobaan login gagal. Silakan coba lagi nanti.',
+          retryAfterSeconds: retrySec,
+        },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(retrySec),
+            ...NO_CACHE_HEADERS,
+          },
+        }
+      );
+    }
+
     recordFailedAttempt(clientIp, rateLimitTarget);
 
     await logAuditEvent({
@@ -214,9 +247,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 6. Login berhasil: reset rate limiter untuk pasangan (IP, identifier) & telemetri akun
+    // 6. Login berhasil: reset rate limiter untuk pasangan (IP, identifier) & hindari write DB no-op
     resetRateLimit(clientIp, sanitizedIdentifier);
-    await resetAccountFailedAttempts(user.id);
+    if (user.failedLoginAttempts > 0 || user.lockedUntil !== null) {
+      await resetAccountFailedAttempts(user.id);
+    }
 
     // 7. ASVS v5.0.0-7.2.4: Regenerasi sesi — cabut token sesi lama pada request (jika ada)
     const existingToken = extractSessionTokenFromRequest(request);

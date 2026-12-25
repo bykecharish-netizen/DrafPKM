@@ -76,7 +76,7 @@ export default function GatewayLanding() {
 
             <footer className="animate-gateway-delay-2 border-t border-[#161615]/20 pt-4 space-y-1 text-xs text-[#4A4945]">
               <p className="font-semibold text-[#161615]">
-                &copy; {new Date().getFullYear()} Pusat PPM Politeknik Siber dan Sandi Negara
+                &copy; 2026 Pusat PPM Politeknik Siber dan Sandi Negara
               </p>
               <p>
                 Kendala akses atau aktivasi akun? Hubungi Admin PPM:{' '}
